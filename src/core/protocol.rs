@@ -80,7 +80,7 @@ pub fn config(platform: Platform, instructions: &str, pace: Pace) -> Value {
             "items":{"type":"array","items":{"type":"object","required":["shape","target","caption","x","y"],"additionalProperties":false,"properties":{
                 "shape":{"type":"string","enum":["arrow","circle","box","note"]},
                 "target":{"type":"string","description":"Exact visible text or short icon name."},
-                "caption":{"type":"string","description":"Specific helpful instruction in the user's language. 45 characters or less."},
+                "caption":{"type":"string","description":"A direct answer in the user's language, up to 45 characters. 解释控件的用途和操作结果，直接写答案。仅在用户明确指定原文时照写。"},
                 "x":optional,"y":optional
             }}}
         }}

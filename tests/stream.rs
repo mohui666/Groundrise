@@ -255,14 +255,20 @@ fn partial_can_draw_but_cannot_click() -> Result<()> {
     )?;
     let mut reply = done("r2");
     reply["response"]["output"][0]["name"] = json!("screen_guide");
-    reply["response"]["output"][0]["arguments"]=json!(json!({"replace":true,"items":[{"shape":"arrow","target":"收藏","caption":"保存照片","x":870,"y":830}]}).to_string());
+    let annotation = json!({
+        "replace": true,
+        "items": [{"shape":"arrow","target":"收藏","caption":"将这张照片加入收藏","x":870,"y":830}]
+    });
+    reply["response"]["output"][0]["arguments"] = json!(annotation.to_string());
     accept(&mut e, ch, reply)?;
     assert!(e.effects.iter().any(|a| matches!(
         a,
         Effect::Execute {
-            op: Operation::Guide(_),
+            op: Operation::Guide(guide),
             ..
-        }
+        } if guide.items.len() == 1
+            && guide.items[0].target == "收藏"
+            && guide.items[0].caption == "将这张照片加入收藏"
     )));
     Ok(())
 }
