@@ -3,10 +3,22 @@ import AppKit
 
 @MainActor final class Session:ObservableObject {
     @Published var draft=""
+    @Published var liveMode=UserDefaults.standard.object(forKey:"liveMode") as? Bool ?? true {didSet{ UserDefaults.standard.set(liveMode,forKey:"liveMode") }}
+    @Published var audioLevel:Float=0
+    @Published var connectionLabel=""
+    @Published var statusLine="" {didSet{if oldValue.isEmpty != statusLine.isEmpty {resize?()}}}
+    @Published var localFrames=0
+    @Published var uploadedFrames=0
+    @Published var allowLiveAudio=false {didSet{resize?()}}
+    @Published var showRates=UserDefaults.standard.bool(forKey:"showRates"){didSet{UserDefaults.standard.set(showRates,forKey:"showRates")}}
+    lazy var live=LiveControl(self)
+    var recording:Bool{listening && liveMode}
+    var onAction:((Step)->Void)?
+    var onStarted:((Step)->Void)?
     @Published var message="" {didSet{resize?()}}
     @Published var busy=false {didSet{resize?()}}
     @Published var listening=false {didSet{resize?()}}
-    @Published var transcript=""
+    @Published var transcript="" {didSet{if oldValue.isEmpty != transcript.isEmpty {resize?()}}}
     @Published var practice=false {didSet{resize?()}}
     @Published var pending="" {didSet{resize?()}}
     @Published var editing=true {didSet{resize?()}}
@@ -19,15 +31,13 @@ import AppKit
     @Published var shortcut=UserDefaults.standard.integer(forKey:"shortcut") {didSet{UserDefaults.standard.set(shortcut,forKey:"shortcut");bindKey?()}}
     var resize:(()->Void)?,hide:(()->Void)?,settings:(()->Void)?,bindKey:(()->Void)?,focus:(()->Void)?
     weak var panel:NSPanel?
-    let voice=Voice(),capture=Capture(),marks=Marks(),album=Album(),planner=Planner()
+    let voice=Voice(),capture=Capture(),marks=Marks(),album=Album()
     private var history=[String]()
     private var previous=""
     private var worker:Task<Void,Never>?
     private var serial=0
     private var answer:CheckedContinuation<Bool,Never>?
     private var lastInput=Date.distantPast
-    private var prefix=""
-    private var early:Task<Void,Never>?
     private var expiration:Task<Void,Never>?
     var compact:Bool { !editing && (busy || listening) }
     var canSee:Bool {practice || CGPreflightScreenCaptureAccess()}
@@ -36,67 +46,57 @@ import AppKit
     var failure:String?
     private var actionsTaken=[String]()
     private var userTurn=""
-    private var lastReference:(Frame,Hit)?
+    private var lastReference:TargetProof?
     var interruptionContext=""
     func forgetReference(){previous="";lastReference=nil}
     func labels(_ f:Frame)async throws->[Hit]{
-        var labels=try await f.recognize()
-        if practice {
-            let names=["上一张","下一张",album.favorite ? "取消收藏":"收藏"]
-            for (i,rect) in album.buttons.enumerated() {
-                let b=rect.offsetBy(dx:f.area.minX,dy:f.area.minY)
-                if !labels.contains(where:{$0.label.token==names[i].token && b.contains($0.rect.center)}) {
-                    labels.append(Hit(label:names[i],rect:b.insetBy(dx:10,dy:4)))
-                }
-            }
-        }
-        return labels
+        try await f.recognize()
     }
     init(){
         voice.failed={ [weak self] s in self?.listening=false;self?.message=s;self?.editing=true }
         voice.partial={ [weak self] s in self?.hear(s) }
         voice.commit={ [weak self] s in self?.heard(s) }
+        marks.changed={ [weak self] visible in self?.marked=visible }
         album.changed={ [weak self] in self?.clear() }
     }
-    func microphone(){
-        if listening {mute();editing=true;focus?();return}
-        listening=true;editing=false;message="";transcript="";voice.start()
+    func link(){
+        guard !busy,!listening else{return}
+        Task {do{_=try await Gateway.shared.connection(interactive:true);message="已连接，可以继续操作。"}catch{message=error.localizedDescription}}
     }
-    func mute(){early?.cancel();prefix="";voice.stop();listening=false;transcript=""}
+    func microphone(){
+        if listening {if !pending.isEmpty {approve(false)};mute();editing=true;focus?();return}
+        if liveMode && !UserDefaults.standard.bool(forKey:"liveVoiceConsent") {
+            allowLiveAudio=true
+            return
+        }
+        enableMicrophone()
+    }
+    func enableMicrophone(){
+        allowLiveAudio=false
+        listening=true;editing=false;message="";transcript=""
+        if liveMode{live.startVoice()}else{voice.start()}
+    }
+    func mute(){
+        voice.stop();live.mute();listening=false;transcript="";audioLevel=0
+        if !busy {capture.stop()}
+    }
     func hear(_ s:String){
         if transcript.isEmpty && busy {rememberInterrupted();cancel()}
         transcript=s
-        if ["停止","停一下","停下","取消","别动"].contains(s.clean) {stop();return}
-        guard prefix.isEmpty else{return}
-        early?.cancel()
-        let delim=["然后","接着","再"].compactMap{s.splitOnce($0)?.0}.first
-        guard let first=delim,let steps=Commands.parse(first),steps.count==1,[.circle,.box,.arrow,.open,.read].contains(steps[0].action) else{return}
-        early=Task{
-            try? await Task.sleep(for:.milliseconds(180))
-            guard !Task.isCancelled,self.listening,self.prefix.isEmpty else{return}
-            self.prefix=first;self.submit(first,spoken:true)
-        }
     }
     func heard(_ s:String){
-        early?.cancel();transcript=""
-        let part=prefix;prefix=""
-        if !part.isEmpty,s.hasPrefix(part) {
-            let rest=String(s.dropFirst(part.count)).clean
-            let command=["然后","接着","再"].first(where:rest.hasPrefix).map {String(rest.dropFirst($0.count))} ?? rest
-            if !command.isEmpty {
-                let active=worker,version=serial
-                Task{await active?.value;if version==serial && failure==nil && listening && transcript.isEmpty {submit(command,spoken:true)}}
-            }
-        } else {submit(s,spoken:true)}
+        transcript=""
+        submit(s,spoken:true)
     }
     func clear(){marks.clear();marked=false}
     func cancel(){
+        live.interrupt()
         serial+=1;worker?.cancel();worker=nil;expiration?.cancel()
         answer?.resume(returning:false);answer=nil;pending=""
-        capture.stop();marks.hidePointer();busy=false;held=false;modelRunning=false;lastInput = .distantPast
+        if !recording {capture.stop()};marks.hidePointer();busy=false;held=false;modelRunning=false;lastInput = .distantPast
     }
     func stop(){
-        cancel();mute();clear();editing=true;message="";forgetReference();history=[];actionsTaken=[];userTurn="";interruptionContext=""
+        failure=nil;cancel();mute();live.close();lastPointer=nil;capture.stop();clear();allowLiveAudio=false;statusLine="";editing=true;message="";forgetReference();history=[];actionsTaken=[];userTurn="";interruptionContext=""
     }
     func takeover(){
         guard busy,pending.isEmpty,!practice else{return}
@@ -115,7 +115,14 @@ import AppKit
         try Task.checkCancellation()
     }
     func frame() async throws -> Frame {
-        if practice{return try album.capture()}
+        if practice{
+            // Changes in the strip can re-size the panel on the next main queue
+            // turn. Don't bind a visual target to the previous window origin.
+            if (panel as? Bar)?.sizing==true {await Task.yield()}
+            panel?.contentView?.layoutSubtreeIfNeeded()
+            album.displayIfNeeded()
+            return try album.capture()
+        }
         return try await capture.frame()
     }
     func rememberInterrupted(){
@@ -124,8 +131,7 @@ import AppKit
     func submit(_ raw:String,spoken:Bool=false){
         let s=raw.trim
         guard !s.isEmpty else{return}
-        if !spoken {draft="";early?.cancel();prefix=""}
-        if Commands.parse(s)==[Step(.stop)]{stop();return}
+        if !spoken {draft=""}
         if busy{rememberInterrupted()}
         if !interruptionContext.isEmpty {history.append(interruptionContext);interruptionContext=""}
         userTurn=s;actionsTaken=[]
@@ -134,16 +140,8 @@ import AppKit
         let version=serial
         worker=Task{
             do {
-                try await Task.sleep(for:.milliseconds(100))
-                if let steps=Commands.parse(s) {
-                    for st in steps {
-                        do {try await run(st);actionsTaken.append(st.summary)}
-                        catch let e as Failure {
-                            guard !practice, (planner.installed || planner.transport != nil), e.message.hasPrefix("没找到「") || e.message.hasPrefix("没有找到应用") || e.message.hasPrefix("不支持该按键") else {throw e}
-                            try await plan(steps.count==1 ? s : st.summary)
-                        }
-                    }
-                } else {try await plan(s)}
+                if practice {try await Task.sleep(for:.milliseconds(45))} else {await Task.yield()}
+                try await plan(s)
                 try Task.checkCancellation()
                 history.append("用户："+s+"。操作："+actionsTaken.joined(separator:"、")+"。反馈："+message);history=Array(history.suffix(6))
             } catch {
@@ -151,7 +149,7 @@ import AppKit
                 failure=error.localizedDescription;message=error.localizedDescription
             }
             guard serial==version else{return}
-            capture.stop();marks.hidePointer();held=false;busy=false;modelRunning=false
+            live.finishedTurn();if !recording {capture.stop()};marks.hidePointer();held=false;busy=false;modelRunning=false
             if !listening {editing=true}
             if !message.isEmpty && failure==nil {
                 expiration=Task{try? await Task.sleep(for:.seconds(12));if !Task.isCancelled {message=""}}
@@ -160,113 +158,142 @@ import AppKit
     }
     func complete() async {await worker?.value}
     func plan(_ s:String) async throws {
-        var log=[String]()
-        for _ in 0..<16 {
-            try await yieldForInput()
-            let pid=Desktop.front?.processIdentifier
-            guard planner.installed || planner.transport != nil else{throw Failure("请在终端运行 groundrise setup 配置 Responses API。")}
-            let f=try await frame()
-            let hits=try await labels(f)
-            modelRunning=true
-            let result=try await planner.next(goal:s,history:history,steps:log,frame:f,hits:hits,instructions:preference,fast:fast,practice:practice)
-            modelRunning=false
-            try Task.checkCancellation()
-            if !practice && pid != Desktop.front?.processIdentifier {throw Failure("前台已切换，请重新发出指令。")}
-            if result.action == .done || result.action == .ask {
-                message=result.text;return
-            }
-            if log.last==result.summary && result.action != .wait && result.action != .scroll {throw Failure("操作没有进展，已暂停。")}
-            try await run(result,proposed:f,seen:hits)
-            log.append(result.summary);actionsTaken.append(result.summary)
-            if [.circle,.arrow,.box,.note].contains(result.action){return}
-        }
-        throw Failure("已执行 16 步，请检查当前画面再继续。")
+        guard canSee else{throw Failure("请先在设置里允许屏幕录制，才能和模型共享画面。")}
+        _=try await live.typed(s,history:history,actions:actionsTaken)
     }
+    func record(_ step:Step){actionsTaken.append(step.summary)}
+    private var lastPointer:CGPoint?
     private func glide(to p:CGPoint) async throws {
-        let origin=CGEvent(source:nil)?.location ?? p
-        let n=[38,19,7][speed]
+        let origin=lastPointer ?? panel?.frame.flipped.center ?? p
+        let n=[24,7,2][speed]
         defer{marks.hidePointer()}
         for i in 1...n {
             try await yieldForInput()
             let t=Double(i)/Double(n), f=t*t*(3-2*t)
-            marks.pointer(CGPoint(x:origin.x+f*(p.x-origin.x),y:origin.y+f*(p.y-origin.y)))
+            let point=CGPoint(x:origin.x+f*(p.x-origin.x),y:origin.y+f*(p.y-origin.y))
+            lastPointer=point;marks.pointer(point)
             try await Task.sleep(for:.milliseconds(15))
         }
     }
     func run(_ given:Step,proposed:Frame?=nil,seen:[Hit]?=nil) async throws {
         try await yieldForInput()
         var st=given
-        let refer=st.text=="$last"
-        if refer{
+        let numbered=st.action.targeted ? try marks.reference(st.text):nil
+        let refer=st.action.targeted && st.text=="$last"
+        if let numbered {st.text=numbered.hit.label}
+        else if refer{
             guard !previous.isEmpty else{throw Failure("请先指定一个目标。")}
             st.text=previous
         }
         let v=st.action
         let pid=Desktop.front?.processIdentifier ?? -1
         let fromModel=proposed != nil
+        onStarted?(st)
         switch v {
-        case .stop:stop();return
-        case .wait:try await Task.sleep(for:.seconds(1));return
+        case .guide:
+            guard st.validModelAction,let items=st.items,let frame=proposed else {throw Failure("标注目标不可用。")}
+            let hits:[Hit]
+            if let seen {hits=seen}else{hits=try await labels(frame)}
+            var resolved=[(GuideItem,Hit)]()
+            var guide=GuideContext.make(frame,hits:hits,practice:practice,album:album,panel:panel,pid:pid)
+            for item in items {
+                try Task.checkCancellation()
+                let hint:CGPoint?
+                if let x=item.x,let y=item.y {hint=try frame.location(x,y)}else{hint=nil}
+                if item.shape == .note {
+                    let point=hint ?? frame.area.center
+                    resolved.append((item,Hit(label:item.target,rect:CGRect(origin:point,size:CGSize(width:1,height:1)))))
+                } else if !practice,let ax=await VisibleControls.find(item.target,pid:pid,area:frame.area) {
+                    guide.controls.append(ax.rect)
+                    resolved.append((item,ax))
+                }else {
+                    let hit=try await Locator.resolve(item.target,frame:frame,seen:hits,hint:hint)
+                    resolved.append((item,hit))
+                }
+            }
+            try Task.checkCancellation()
+            let current=try await self.frame()
+            try Task.checkCancellation()
+            guard (practice || Desktop.front?.processIdentifier==pid),resolved.allSatisfy({$0.0.shape == .note || frame.matches(current,at:$0.1.rect.center)}) else {throw Failure("目标位置已经变化，请重新标注。")}
+            if st.replace != false {clear()}
+            let base=marks.nextNumber
+            let targets=resolved.map{guide.bounds(for:$0.1)}
+            for (index,pair) in resolved.enumerated(){
+                let (item,hit)=pair
+                let proof=item.shape == .note ? nil:TargetProof(frame,hit)
+                if let proof {previous=hit.label;lastReference=proof}
+                marks.mark(item.shape,targets[index],item.shape == .note ? item.caption:hit.label,caption:item.caption,order:resolved.count>1 || base>1 ? index+base:nil,avoiding:targets,proof:proof,context:guide)
+            }
+            message="";onAction?(st);return
         case .clear:clear();message="";return
         case .style:marks.style(st.text);return
         case .note:
             let screen=(panel?.screen ?? NSScreen.main)?.visibleFrame.flipped ?? .zero
             let n=max(1,min(10,(st.text.count+21)/22))
             marks.mark(.note,CGRect(x:screen.midX-185,y:screen.minY+120+CGFloat(marks.windows.count%5)*68,width:370,height:CGFloat(n)*22+32),st.text);marked=true;return
-        case .open:
-            guard !practice else {throw Failure("练习中不会打开外部应用。")}
-            let url=try Desktop.app(st.text)
-            if fromModel || review || st.sensitive {try await confirm(st.summary)}
-            try Task.checkCancellation()
-            try await Desktop.open(url);forgetReference();clear()
-            try await Task.sleep(for:.milliseconds(380));return
-        case .read:
-            let f=try await frame()
-            message=try await f.recognize().prefix(35).map{$0.label}.joined(separator:" · ")
-            if message.isEmpty{throw Failure("没有识别到文字。")};return
         default:break
         }
-        if v.mutates && !canAct {throw Failure("请在设置中允许辅助功能，才能操作桌面。")}
+        if v.mutates && v != .move && !canAct {throw Failure("请在设置中允许辅助功能，才能操作桌面。")}
         let f:Frame
         if let proposed {f=proposed} else {f=try await frame()}
-        var target:Hit?, end:CGPoint?
+        var target:Hit?, end:CGPoint?,discovered=seen ?? []
         if v.targeted {
+            let hint:CGPoint?
+            if let x=st.x,let y=st.y {hint=try f.location(x,y)}else{hint=nil}
+            if let prior=numbered ?? (refer ? lastReference:nil) {
+                guard prior.matches(f) else{throw Failure("刚才标注的位置已经变化，请重新指定目标。")}
+                target=prior.hit
+            }
+            if target==nil && !practice && v != .drag {
+                target=await VisibleControls.find(st.text,pid:pid,area:f.area)
+            }
+            try Task.checkCancellation()
+            if target==nil {
             let hits:[Hit]
             if let seen {hits=seen} else {hits=try await labels(f)}
-            if refer,let (prior,hit)=lastReference,prior.matches(f,at:hit.rect.center) {
-                target=hit
-            } else if v == .drag,let pair=st.text.splitOnce("到"){
+            discovered=hits
+            if v == .drag,let pair=st.text.splitOnce("到"){
                 target=try Hit.choose(pair.0,in:hits);end=try Hit.choose(pair.1,in:hits).rect.center
             } else {
-                do {target=try Hit.choose(st.text,in:hits)}
-                catch {
-                    guard let x=st.x,let y=st.y else{throw error}
-                    let pt=try f.location(x,y)
-                    target=Hit(label:st.text,rect:CGRect(x:pt.x-10,y:pt.y-10,width:20,height:20))
-                }
+                target=try await Locator.resolve(st.text,frame:f,seen:hits,hint:hint)
                 if let x=st.endX,let y=st.endY {end=try f.location(x,y)}
             }
+            }
+            try Task.checkCancellation()
             if let target {
-                previous=target.label;lastReference=(f,target)
+                previous=target.label;lastReference=TargetProof(f,target)
                 if [.circle,.box,.arrow].contains(v) {
-                    marks.mark(v,target.rect);marked=true;message="";return
+                    let context=GuideContext.make(f,hits:discovered,practice:practice,album:album,panel:panel,pid:pid)
+                    marks.mark(v,context.bounds(for:target),target.label,proof:lastReference,context:context);marked=true;message="";onAction?(st);return
                 }
             }
         }
         let p=target?.rect.center ?? (v == .scroll ? f.area.center : nil)
         guard v.mutates else {throw Failure("无法执行这个操作。")}
         let before = !practice && [.type,.key].contains(v) ? Desktop.focusedElement() : nil
-        if !practice && (review || st.sensitive || fromModel || (target != nil && target?.label.token != st.text.token)) {
-            if let target {marks.mark(.box,target.rect);marked=true}
+        if !practice && v != .move && (review || Safety.needsReview(st,matched:target,inApp:Desktop.front?.bundleIdentifier,model:fromModel)) {
+            if let target {marks.mark(.box,target.rect,target.label,caption:"请核对这个位置");marked=true}
             let app=Desktop.front?.localizedName ?? "当前应用"
+            defer {clear()}
             try await confirm(app+"  ·  "+st.summary+(target.map{$0.label != st.text ? " → "+$0.label : ""} ?? ""))
         }
         try Task.checkCancellation()
         clear()
-        if let p {try await glide(to:p)}
+        if let p {
+            if !practice,let bar=panel as? Bar,bar.frame.flipped.contains(p) {
+                bar.position=p.x<f.area.midX ? 2:0;bar.adjust(self)
+            }
+            try await glide(to:p)
+        }
         try await yieldForInput()
         let latest=try await frame()
-        guard f.matches(latest,at:p),end.map({f.matches(latest,at:$0)}) ?? true else {throw Failure("画面已经改变，已停止这一步。")}
+        try Task.checkCancellation()
+        guard f.matches(latest,at:p),end.map({f.matches(latest,at:$0)}) ?? true else {
+            if practice && CommandLine.arguments.contains("--self-test"){print("STALE",f.area,latest.area,FrameDelta.change(f.signature(around:p),latest.signature(around:p)))}
+            throw Failure("画面已经改变，已停止这一步。")
+        }
+        if v == .move,let p{marks.pinPointer(p);onAction?(st);return}
+        let tick=capture.sequence
         if practice {
             guard v == .click,let p else {throw Failure("练习相册只支持单击按钮。")}
             try album.tap(CGPoint(x:p.x-f.area.minX,y:p.y-f.area.minY))
@@ -276,7 +303,20 @@ import AppKit
             if v == .type || v == .key {try Desktop.verifyField(before)}
             try await Desktop.execute(st,p,end,speed:speed,pid:pid,interrupted:{self.held})
         }
-        lastReference=nil
-        try await Task.sleep(for:.milliseconds([570,340,180][speed]))
+        if let end {lastPointer=end}
+        forgetReference();onAction?(st)
+        if practice {album.displayIfNeeded();await Task.yield()}else{try await settle(after:tick)}
+    }
+    func settle(after tick:UInt64)async throws {
+        let start=ProcessInfo.processInfo.systemUptime
+        let budget=[0.36,0.19,0.11][speed]
+        var last=tick
+        while ProcessInfo.processInfo.systemUptime-start<budget {
+            try await Task.sleep(for:.milliseconds(16))
+            let next=capture.sequence
+            if next != tick && next==last {break}
+            last=next
+        }
+        if speed==0 {try await Task.sleep(for:.milliseconds(100))}
     }
 }

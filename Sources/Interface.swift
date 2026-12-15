@@ -6,6 +6,7 @@ import AVFoundation
 
 struct Glow:View {
     let active:Bool
+    let level:Float
     var body:some View {
         TimelineView(.animation(minimumInterval:1.0/30,paused:!active)){ context in
             let time=context.date.timeIntervalSinceReferenceDate
@@ -14,7 +15,7 @@ struct Glow:View {
                     .rotationEffect(.radians(time*2)).blur(radius:4).opacity(0.8)
                 Circle().fill(RadialGradient(colors:[Color(red:0.2,green:0.59,blue:0.99),Color.cyan.opacity(0.38),.white.opacity(0.3)],center:.center,startRadius:1,endRadius:19))
                 Image(systemName:"location.north.fill").font(.system(size:15,weight:.bold)).foregroundStyle(Color(red:0.03,green:0.18,blue:0.38)).rotationEffect(.degrees(-24))
-            }.scaleEffect(0.94+sin(time*4)*0.055)
+            }.scaleEffect(0.92+sin(time*4)*0.04+Double(level)*0.19)
         }.frame(width:35,height:35)
     }
 }
@@ -35,6 +36,7 @@ struct DragHandle:NSViewRepresentable {
     func updateNSView(_ nsView:Handle,context:Context) { nsView.click=click }
 }
 struct Strip:View {
+    @ObservedObject var gateway=Gateway.shared
     @ObservedObject var s:Session
     @State private var hover=false
     @FocusState var input:Bool
@@ -42,6 +44,8 @@ struct Strip:View {
         if s.held{return "已让你接管"}
         if !s.pending.isEmpty{return "等待确认"}
         if !s.transcript.isEmpty{return s.transcript}
+        if !s.statusLine.isEmpty{return String(s.statusLine.prefix(32))}
+        if s.connectionLabel=="连接中"{return "正在连接"}
         if s.busy{return s.modelRunning ? "正在思考" : "正在操作"}
         return "正在聆听"
     }
@@ -60,10 +64,18 @@ struct Strip:View {
                 } else {Color.clear.frame(width:24,height:26)}
                 if s.compact {
                     VStack(spacing:4) {
-                        Glow(active:true).overlay(DragHandle(click:expand))
+                        Glow(active:true,level:s.audioLevel).overlay(DragHandle(click:expand))
                         HStack(spacing:7){
+                            if s.listening {
+                                HStack(spacing:2){
+                                    ForEach(0..<5,id:\.self){i in
+                                        Capsule().fill(Color.accentColor)
+                                        .frame(width:2.5,height:CGFloat(4+Double(s.audioLevel)*[6,13,16,10,8][i]))
+                                    }
+                                }.frame(height:20).animation(.linear(duration:0.09),value:s.audioLevel)
+                            }
                             Text(title).lineLimit(1).font(.system(size:13,weight:.medium)).onTapGesture{expand()}
-                            if hover {icon(s.listening ? "mic.fill":"mic.slash","切换语音  ⌘D"){s.microphone()}}
+                            if hover || s.listening {icon(s.listening ? "mic.fill":"mic.slash","切换语音  ⌘D"){s.microphone()}}
                             stop
                         }.padding(.leading,12).padding(.trailing,5).frame(height:32).background(.regularMaterial,in:Capsule()).overlay(Capsule().stroke(.white.opacity(0.38),lineWidth:1))
                     }
@@ -90,9 +102,23 @@ struct Strip:View {
                 else {Color.clear.frame(width:24,height:26)}
             }
             .padding(.horizontal,3).padding(.vertical,3)
+            .frame(height:s.practice ? 77:nil,alignment:.top)
             .contentShape(Rectangle()).onHover{hover=$0}
             .contextMenu{Button("设置…"){s.settings?()};Button("清除标注"){s.clear()};Button("收起"){s.hide?()};Button("退出"){NSApp.terminate(nil)}}
-            if !s.pending.isEmpty {
+            if s.practice {
+                AlbumView(album:s.album).frame(width:482,height:168)
+                HStack{Text("练习相册").bold();Text("试试「圈出收藏」，再说「点它」");Spacer();Button("返回桌面"){s.stop();s.practice=false}}.font(.system(size:12)).padding(10).frame(width:482).background(.regularMaterial,in:Capsule())
+            }
+            if s.showRates && s.liveMode && (s.busy || s.listening) {
+                Text("本机更新 \(s.localFrames) 帧/秒   ·   已接收 \(s.uploadedFrames) 帧").monospacedDigit().font(.caption).padding(.horizontal,12).frame(height:24).background(.regularMaterial,in:Capsule())
+            }
+            if s.allowLiveAudio {
+                VStack(alignment:.leading,spacing:10){
+                    Label("开启实时共享",systemImage:"waveform").font(.headline)
+                    Text("实时模式会把麦克风声音和变化的屏幕画面发送到 OpenAI，按 API 用量计费。可随时点停止，或连按两次 Esc。").font(.system(size:13)).fixedSize(horizontal:false,vertical:true)
+                    HStack{Button("取消"){s.allowLiveAudio=false};Spacer();Button("本机听写"){s.liveMode=false;s.enableMicrophone()};Button("开始共享"){UserDefaults.standard.set(true,forKey:"liveVoiceConsent");s.enableMicrophone()}.buttonStyle(.borderedProminent)}
+                }.padding(16).frame(width:370).background(.regularMaterial,in:RoundedRectangle(cornerRadius:19))
+            }else if !s.pending.isEmpty {
                 VStack(alignment:.leading,spacing:10){
                     Text("允许这一步？").font(.headline)
                     ScrollView{Text(s.pending).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)}.frame(maxHeight:58)
@@ -101,13 +127,10 @@ struct Strip:View {
             } else if !s.message.isEmpty {
                 HStack(alignment:.top,spacing:8) {
                     ScrollView {Text(s.message).font(.system(size:14)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)}.frame(height:s.message.count>46 ? 84 : 40)
-                    if !s.practice && (!s.canSee || !s.canAct) {Button("设置"){s.settings?()}}
+                    if gateway.needsLink {Button("连接钥匙串"){s.link()}}
+                    else if !s.practice && (!s.canSee || !s.canAct) {Button("设置"){s.settings?()}}
                     icon("xmark","关闭"){s.message=""}
                 }.padding(12).frame(width:400).background(.regularMaterial,in:RoundedRectangle(cornerRadius:17))
-            }
-            if s.practice {
-                AlbumView(album:s.album).frame(width:482,height:168)
-                HStack{Text("练习相册").bold();Text("试试「圈出收藏」，再说「点它」");Spacer();Button("返回桌面"){s.stop();s.practice=false}}.font(.system(size:12)).padding(10).frame(width:482).background(.regularMaterial,in:Capsule())
             }
         }
         .padding(.vertical,12).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
@@ -117,18 +140,17 @@ struct Strip:View {
     }
 }
 struct SettingsView:View {
+    @ObservedObject var gateway=Gateway.shared
     @ObservedObject var s:Session
     @State private var screen=false
     @State private var access=false
     @State private var audio=false
     @State private var speech=false
-    @State private var installed=false
     let refresh=Timer.publish(every:1,on:.main,in:.common).autoconnect()
     func update(){
         screen=CGPreflightScreenCaptureAccess();access=AXIsProcessTrusted()
         audio=AVCaptureDevice.authorizationStatus(for:.audio) == .authorized
         speech=SFSpeechRecognizer.authorizationStatus() == .authorized
-        installed=s.planner.installed
     }
     func row(_ icon:String,_ name:String,_ yes:Bool,_ request:@escaping ()->Void)->some View {
         HStack{Label(name,systemImage:icon);Spacer();if yes {Image(systemName:"checkmark.circle.fill").foregroundStyle(.green).help("已允许")} else {Button("允许…",action:request)}}
@@ -137,12 +159,17 @@ struct SettingsView:View {
     var body:some View {
         Form {
             Section {
+                Picker("语音输入",selection:$s.liveMode){
+                    Text("实时语音").tag(true)
+                    Text("本机听写").tag(false)
+                }.pickerStyle(.segmented)
                 Picker("唤起或收起",selection:$s.shortcut){ForEach(0..<Hotkey.names.count,id:\.self){i in Text(Hotkey.names[i]).tag(i)}}
                 Picker("操作速度",selection:$s.speed){Text("慢速").tag(0);Text("平衡").tag(1);Text("快速").tag(2)}.pickerStyle(.segmented)
                 Picker("模型速度",selection:$s.fast){Text("默认").tag(false);Text("最快").tag(true)}.pickerStyle(.segmented)
                 Toggle("每一步都先确认",isOn:$s.review)
+                Toggle("显示屏幕更新与模型接收帧数",isOn:$s.showRates)
                 TextField("自定义指令",text:$s.preference,prompt:Text("例如，用 Safari 浏览网页"),axis:.vertical).lineLimit(1...4)
-            } footer:{Text("最快模式会降低分辨率和推理强度。模型提出的桌面操作、键入和敏感操作始终需要确认。")}
+            } footer:{Text("最快模式减少推理与图像开销。输入、拖动、敏感操作及不确定的点击需要确认。")}
             Section("隐私与权限") {
                 row("display","屏幕录制",screen){if !CGRequestScreenCaptureAccess(){privacy("ScreenCapture")}}
                 row("cursorarrow.motionlines","辅助功能",access){_ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary);privacy("Accessibility")}
@@ -150,9 +177,10 @@ struct SettingsView:View {
                 row("waveform","语音识别",speech){if SFSpeechRecognizer.authorizationStatus() == .denied {privacy("SpeechRecognition")}else{SFSpeechRecognizer.requestAuthorization{_ in}}}
             }
             Section {
-                LabeledContent("Responses API",value:installed ? "已配置":"终端运行 groundrise setup")
+                LabeledContent("Realtime 2.1",value:gateway.status)
+                if gateway.needsLink {Button("连接钥匙串"){s.link()}}
                 HStack {Button(s.practice ? "返回桌面":"打开练习相册"){s.stop();s.practice.toggle();NSApp.keyWindow?.close();s.focus?()};Spacer();Button("完成"){NSApp.keyWindow?.close();s.focus?()}.keyboardShortcut(.defaultAction)}
-            } footer:{Text("⌘D 切换语音与打字，连按两次 Esc 停止。语音在本机转写。视觉任务会把屏幕和指令发给已配置的 API。")}
-        }.formStyle(.grouped).frame(width:460,height:650).onAppear{update()}.onReceive(refresh){_ in update()}
+            } footer:{Text(s.liveMode ? "⌘D 切换输入，连按两次 Esc 停止。实时共享向 OpenAI 发送声音、指令及变化的画面。" : "本机转写语音。转写文字、打字请求和变化的画面发给 Realtime。")}
+        }.formStyle(.grouped).frame(width:480,height:min(744,(NSScreen.main?.visibleFrame.height ?? 810)-60)).onAppear{update()}.onReceive(refresh){_ in update()}
     }
 }

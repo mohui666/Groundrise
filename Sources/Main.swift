@@ -15,7 +15,7 @@ import Carbon.HIToolbox
         let host=NSHostingView(rootView:Strip(s:s))
         host.sizingOptions=[]
         contentView=host
-        s.panel=self
+        s.panel=self;s.marks.panel=self
         s.resize={ [weak self,weak s] in
             guard let self,!self.sizing else{return}
             self.sizing=true
@@ -23,10 +23,11 @@ import Carbon.HIToolbox
         }
     }
     func adjust(_ s:Session){
-        var h:CGFloat=s.compact ? 105:72
-        var w:CGFloat=s.compact ? (s.transcript.isEmpty ? 266:448) : s.draft.count>18 || s.busy || s.listening ? 472:366
-        if !s.pending.isEmpty {h+=165;w=max(w,410)}
+        var h:CGFloat=s.compact || s.practice ? 105:72
+        var w:CGFloat=s.compact ? (s.transcript.isEmpty && s.statusLine.isEmpty ? 296:460) : s.draft.count>18 || s.busy || s.listening ? 472:366
+        if s.allowLiveAudio || !s.pending.isEmpty {h+=176;w=max(w,414)}
         else if !s.message.isEmpty {h+=s.message.count>46 ? 122:78;w=max(w,440)}
+        if s.showRates && s.liveMode && (s.busy || s.listening){h+=32;w=max(w,344)}
         if s.practice {h+=236;w=516}
         let visible=(screen ?? NSScreen.main)?.visibleFrame ?? .zero
         let x=position==0 ? visible.minX+5 : position==2 ? visible.maxX-w-5 : visible.midX-w/2
@@ -77,9 +78,21 @@ final class Hotkey {
     var hoverTimer:Timer?
     static func main(){
         let args=Array(CommandLine.arguments.dropFirst())
-        if let first=args.first,["setup","login","status","test","logout","help","--help"].contains(first){
-            Task { do {try await CLI.run(args);exit(0)}catch{FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}}
-            dispatchMain()
+        if args.first=="practice" {
+            let id="io.mohui666.Groundrise"
+            if NSRunningApplication.runningApplications(withBundleIdentifier:id).contains(where:{$0.processIdentifier != getpid()}) {
+                DistributedNotificationCenter.default().postNotificationName(NSNotification.Name("io.mohui666.Groundrise.practice"),object:nil,userInfo:nil,deliverImmediately:true)
+            }else{
+                let options=NSWorkspace.OpenConfiguration()
+                options.arguments=["--practice"]
+                NSWorkspace.shared.openApplication(at:Bundle.main.bundleURL,configuration:options){_,err in exit(err==nil ? 0:1)}
+                dispatchMain()
+            }
+            exit(0)
+        }
+        if let first=args.first,["setup","login","connect","status","test","logout","help","--help"].contains(first){
+            let child=Process();child.executableURL=Gateway.helper;child.arguments=args
+            do {try child.run();child.waitUntilExit();exit(child.terminationStatus)}catch {exit(1)}
         }
         let app=NSApplication.shared
         let delegate=Main()
@@ -97,12 +110,14 @@ final class Hotkey {
         s.settings={ [weak self] in self?.showSettings() }
         s.practice=args.contains("--practice") || args.contains("--self-test")
         menu()
-        panel.adjust(s);panel.orderFrontRegardless()
+        panel.adjust(s);if !args.contains("--self-test"){panel.orderFrontRegardless()}
         if args.contains("--self-test"){
             Task {await selfTest(s)}
             return
         }
         DistributedNotificationCenter.default().addObserver(self,selector:#selector(updated),name:NSNotification.Name("io.mohui666.Groundrise.updated"),object:nil)
+        DistributedNotificationCenter.default().addObserver(self,selector:#selector(openPractice),name:NSNotification.Name("io.mohui666.Groundrise.practice"),object:nil)
+        DistributedNotificationCenter.default().addObserver(self,selector:#selector(loggedOut),name:NSNotification.Name("io.mohui666.Groundrise.logout"),object:nil)
         key=Hotkey()
         key.invoke={ [weak self] in self?.toggle() }
         s.bindKey={ [weak self] in
@@ -110,7 +125,7 @@ final class Hotkey {
             if !self.key.bind(self.s.shortcut){self.s.message="快捷键已被占用，请在设置里换一个。"} else {self.s.message=""}
         }
         s.bindKey?()
-        let mask:NSEvent.EventTypeMask=[.keyDown,.mouseMoved,.leftMouseDown,.leftMouseDragged,.rightMouseDown,.scrollWheel]
+        let mask:NSEvent.EventTypeMask=[.keyDown,.leftMouseDown,.leftMouseDragged,.rightMouseDown,.scrollWheel]
         global=NSEvent.addGlobalMonitorForEvents(matching:mask){[weak self] e in self?.event(e)}
         local=NSEvent.addLocalMonitorForEvents(matching:mask){[weak self] e in
             guard let self else{return e}
@@ -131,7 +146,7 @@ final class Hotkey {
             if Date().timeIntervalSince(escape)<1 {s.stop();escape = .distantPast} else {escape=Date()}
         } else if e.type == .keyDown && e.keyCode==2 && e.modifierFlags.contains(.command) && s.listening {
             s.microphone()
-        } else if e.type != .mouseMoved || abs(e.deltaX)+abs(e.deltaY)>1 {s.takeover()}
+        } else if e.type != .mouseMoved {s.takeover()}
     }
     func show(){
         if NSApp.isActive {
@@ -142,14 +157,15 @@ final class Hotkey {
         panel.makeKey()
         s.focus?()
     }
-    @objc func updated(){s.stop();s.message="Responses API 已连接。"}
+    @objc func updated(){s.stop();Gateway.shared.reset();s.message="API 配置已更新。"}
+    @objc func loggedOut(){s.stop();Gateway.shared.reset();s.message="API 已断开。"}
     @objc func toggle(){if panel.isVisible {dismiss()} else {show()}}
     func dismiss(){s.stop();panel.orderOut(nil)}
     @objc func showSettings(){
         if Desktop.front?.processIdentifier != getpid(){prev=Desktop.front}
         s.stop()
         if preferences==nil {
-            let w=NSWindow(contentRect:CGRect(x:0,y:0,width:460,height:650),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+            let w=NSWindow(contentRect:CGRect(x:0,y:0,width:480,height:min(744,(NSScreen.main?.visibleFrame.height ?? 810)-60)),styleMask:[.titled,.closable],backing:.buffered,defer:false)
             w.title="Groundrise 设置";w.isReleasedWhenClosed=false
             w.contentView=NSHostingView(rootView:SettingsView(s:s))
             w.center()
@@ -160,6 +176,9 @@ final class Hotkey {
         NSApp.activate(ignoringOtherApps:true);preferences?.makeKeyAndOrderFront(nil)
     }
     @objc func back(){ DispatchQueue.main.async{self.show()} }
+    @objc func openPractice(){
+        s.stop();s.practice=true;show()
+    }
     @objc func practice(){s.stop();s.practice.toggle();show()}
     @objc func quit(){NSApp.terminate(nil)}
     @objc func stop(){s.stop()}
@@ -187,5 +206,5 @@ final class Hotkey {
         NSApp.mainMenu=root
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {if preferences?.isVisible != true {show()};return true}
-    func applicationWillTerminate(_ notification:Notification){s.stop()}
+    func applicationWillTerminate(_ notification:Notification){s.stop();Gateway.shared.reset()}
 }

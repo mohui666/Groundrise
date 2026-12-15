@@ -3,3 +3,14 @@ dist/
 .DS_Store
 *.xcuserstate
 runtime/
+
+# Secrets and local diagnostics
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.log
+*.aiff
+*.wav
+*.xcarchive/

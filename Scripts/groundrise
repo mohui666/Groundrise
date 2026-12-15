@@ -1,5 +1,13 @@
 #!/bin/zsh
 set -eu
 app="$HOME/Applications/Groundrise.app"
-if [[ "${1:-open}" == open ]]; then exec /usr/bin/open "$app"; fi
-exec "$app/Contents/MacOS/Groundrise" "$@"
+case "${1:-open}" in
+open) exec /usr/bin/open "$app" ;;
+practice)
+  if /usr/bin/pgrep -x Groundrise >/dev/null; then
+    exec "$app/Contents/MacOS/Groundrise" practice
+  fi
+  exec /usr/bin/open "$app" --args --practice ;;
+setup|login|connect|test|status|logout|help|--help) exec "$app/Contents/Helpers/GroundriseLink" "$@" ;;
+*) exec "$app/Contents/MacOS/Groundrise" help ;;
+esac

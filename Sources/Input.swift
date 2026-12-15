@@ -24,31 +24,7 @@ enum Keyboard {
 @MainActor enum Desktop {
     static let tag:Int64=0x47525345
     static var front:NSRunningApplication? {NSWorkspace.shared.frontmostApplication}
-    static func app(_ title:String)throws-> URL {
-        let ids=["备忘录":"com.apple.Notes","文本编辑":"com.apple.TextEdit","访达":"com.apple.finder","系统设置":"com.apple.systempreferences","计算器":"com.apple.calculator","浏览器":"com.apple.Safari","日历":"com.apple.iCal","预览":"com.apple.Preview","邮件":"com.apple.mail","信息":"com.apple.MobileSMS","音乐":"com.apple.Music","照片":"com.apple.Photos","地图":"com.apple.Maps","谷歌浏览器":"com.google.Chrome"]
-        if let id=ids[title],let url=NSWorkspace.shared.urlForApplication(withBundleIdentifier:id){return url}
-        if let active=NSWorkspace.shared.runningApplications.first(where:{$0.localizedName?.token==title.token}),let url=active.bundleURL {return url}
-        for root in ["/Applications","/System/Applications","/System/Applications/Utilities",NSHomeDirectory()+"/Applications"] {
-            let urls=(try? FileManager.default.contentsOfDirectory(at:URL(fileURLWithPath:root),includingPropertiesForKeys:nil)) ?? []
-            if let u=urls.first(where:{$0.pathExtension=="app" && $0.deletingPathExtension().lastPathComponent.token==title.token}) {return u}
-        }
-        throw Failure("没有找到应用「\(title)」。请使用应用全名。")
-    }
-    static func open(_ url:URL) async throws {
-        let cfg=NSWorkspace.OpenConfiguration()
-        cfg.activates=true
-        let app=try await NSWorkspace.shared.openApplication(at:url,configuration:cfg)
-        for _ in 0..<30 {
-            try Task.checkCancellation()
-            if front?.processIdentifier==app.processIdentifier{return}
-            try await Task.sleep(for:.milliseconds(100))
-        }
-        throw Failure("应用尚未切到前台，已暂停。")
-    }
-    static func post(_ e:CGEvent?) {
-        e?.setIntegerValueField(.eventSourceUserData,value:tag)
-        e?.post(tap:.cghidEventTap)
-    }
+    static var onRoute:((String)->Void)?
     static func focusedElement() -> AXUIElement? {
         var obj:CFTypeRef?
         guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(),kAXFocusedUIElementAttribute as CFString,&obj) == .success,let obj,CFGetTypeID(obj)==AXUIElementGetTypeID() else {return nil}
@@ -67,55 +43,78 @@ enum Keyboard {
             guard AXIsProcessTrusted(),front?.processIdentifier==pid,pid != getpid() else {throw Failure("前台应用或辅助功能权限已改变。")}
         }
         try check()
+        let source=CGEventSource(stateID:.privateState)
+        func key(_ e:CGEvent?)throws{guard let e else{throw Failure("无法创建按键事件。")};e.setIntegerValueField(.eventSourceUserData,value:tag);e.postToPid(pid)}
         switch step.action {
         case .scroll:
             let d=step.text
             guard ["up","down","left","right"].contains(d) else {throw Failure("未知滚动方向。")}
-            if let p {post(CGEvent(mouseEventSource:nil,mouseType:.mouseMoved,mouseCursorPosition:p,mouseButton:.left))}
-            post(CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:2,wheel1:d=="up" ? 460 : d=="down" ? -460 : 0,wheel2:d=="left" ? 460 : d=="right" ? -460 : 0,wheel3:0))
+            guard let p else{throw Failure("请指定滚动区域。")}
+            let dest=try AssistiveInput.target(pid:pid,at:p)
+            if try AssistiveInput.scroll(dest,direction:d) {onRoute?("AXScroll");return}
+            guard dest.window != 0 else{throw Failure("无法在此区域独立滚动。")}
+            onRoute?("direct.scroll")
+            for amount:Int32 in [100,150,130,80]{
+                try check()
+                try dest.wheel(at:p,dx:d=="left" ? amount:d=="right" ? -amount:0,dy:d=="up" ? amount:d=="down" ? -amount:0)
+                try await Task.sleep(for:.milliseconds([36,17,9][speed]))
+            }
         case .type:
             guard step.text.count<=4000 else {throw Failure("一次最多输入 4000 个字符。")}
             let field=focusedElement()
-            for ch in step.text {
+            var index=step.text.startIndex
+            while index != step.text.endIndex {
                 try check();try verifyField(field)
-                let chars=Array(String(ch).utf16)
-                for down in [true,false] {
-                    let e=CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:down)
-                    e?.keyboardSetUnicodeString(stringLength:chars.count,unicodeString:chars);post(e)
+                let next=step.text.index(index,offsetBy:[1,4,10][speed],limitedBy:step.text.endIndex) ?? step.text.endIndex
+                let fragment=String(step.text[index..<next]);index=next
+                if let field,try AssistiveInput.replaceSelection(fragment,in:field){
+                    onRoute?("AXSelectedText");try await Task.sleep(for:.milliseconds([52,14,5][speed]));continue
                 }
-                try await Task.sleep(for:.milliseconds([63,20,4][speed]))
+                let chars=Array(fragment.utf16)
+                onRoute?("direct.text")
+                for down in [true,false] {
+                    let e=CGEvent(keyboardEventSource:source,virtualKey:0,keyDown:down)
+                    // CGEvent inherits the previous synthetic chord's flags.
+                    // Literal Unicode must never become a shortcut.
+                    e?.flags=[]
+                    e?.keyboardSetUnicodeString(stringLength:chars.count,unicodeString:chars);try key(e)
+                }
+                try await Task.sleep(for:.milliseconds([52,14,5][speed]))
             }
         case .key:
             let (code,flags)=try Keyboard.parse(step.text)
             for down in [true,false] {
-                let e=CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:down)
-                e?.flags=flags;post(e)
+                let e=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:down)
+                e?.flags=down ? flags:[];try key(e)
             }
-        case .move,.click,.right,.double,.drag:
+        case .move:return
+        case .click,.right,.double,.drag:
             guard var point=p else { throw Failure("没有操作目标。") }
+            let dest=try AssistiveInput.target(pid:pid,at:point)
+            if try AssistiveInput.press(dest,kind:step.action){onRoute?("AX."+step.action.rawValue);return}
+            guard dest.window != 0 else {throw Failure("该控件不支持独立操作。")}
+            if let end,!dest.frame.contains(end){throw Failure("跨窗口拖放需要手动完成，已保留你的鼠标位置。")}
+            onRoute?("direct."+step.action.rawValue)
             let right=step.action == .right
-            func mouse(_ type:CGEventType,_ count:Int64=1) {
-                let e=CGEvent(mouseEventSource:nil,mouseType:type,mouseCursorPosition:point,mouseButton:right ? .right : .left)
-                e?.setIntegerValueField(.mouseEventClickState,value:count);post(e)
+            func mouse(_ type:NSEvent.EventType,_ count:Int=1) throws{
+                try dest.post(dest.event(type,at:point,count:count))
             }
-            mouse(.mouseMoved)
-            if step.action == .move {return}
             if step.action == .drag {
                 guard let end else {throw Failure("缺少拖动终点。")}
                 let start=point
-                mouse(.leftMouseDown)
-                defer {mouse(.leftMouseUp)}
+                try mouse(.leftMouseDown)
+                defer {try? mouse(.leftMouseUp)}
                 for i in 1...32 {
                     try await Task.sleep(for:.milliseconds([35,18,9][speed]))
                     try check()
                     point=CGPoint(x:start.x+(end.x-start.x)*CGFloat(i)/32,y:start.y+(end.y-start.y)*CGFloat(i)/32)
-                    mouse(.leftMouseDragged)
+                    try mouse(.leftMouseDragged)
                 }
             } else {
                 for n in 1...(step.action == .double ? 2 : 1) {
                     if n>1 {try await Task.sleep(for:.milliseconds(75));try check()}
-                    mouse(right ? .rightMouseDown : .leftMouseDown,Int64(n))
-                    mouse(right ? .rightMouseUp : .leftMouseUp,Int64(n))
+                    try mouse(right ? .rightMouseDown : .leftMouseDown,n)
+                    try mouse(right ? .rightMouseUp : .leftMouseUp,n)
                 }
             }
         default:throw Failure("无法执行该操作。")
@@ -165,7 +164,7 @@ final class Voice {
         let req=SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults=true;req.requiresOnDeviceRecognition=true;req.taskHint = .dictation
         request=req
-        node.installTap(onBus:0,bufferSize:1024,format:format){buf,_ in req.append(buf)}
+        do {try tapMicrophone(node,format){buf,_ in req.append(buf)}}catch{request=nil;fail(error.localizedDescription);return}
         do {try engine.start()}catch{fail(error.localizedDescription);return}
         job=rec.recognitionTask(with:req){result,error in
             DispatchQueue.main.async {
