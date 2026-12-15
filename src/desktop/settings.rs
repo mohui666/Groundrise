@@ -56,36 +56,53 @@ fn option(ui: &mut Ui, top: f32, title: &str, labels: &[&str], value: &mut usize
             ui,
             rect(217. + w * i as f32, top, w - 4., 31.),
             text,
-            i == *value,
-            true,
+            Chip {
+                selected: i == *value,
+                enabled: true,
+            },
         ) {
             *value = i;
         }
     }
 }
-fn status(ui: &mut Ui, top: f32, title: &str, on: bool) {
-    label(
-        ui.painter(),
-        pos2(52., top),
-        Align2::LEFT_CENTER,
-        title,
-        14.,
-        W,
-    );
-    label(
-        ui.painter(),
-        pos2(466., top),
-        Align2::RIGHT_CENTER,
-        if on { "可用" } else { "待检查" },
-        13.,
-        if on {
-            Color32::from_rgb(109, 220, 174)
-        } else {
-            ORANGE
-        },
-    );
+enum Device {
+    Desktop,
+    Microphone,
 }
 impl Desktop {
+    fn status(&self, ui: &mut Ui, top: f32, device: Device) {
+        let (title, on) = match device {
+            Device::Desktop => (
+                if cfg!(windows) {
+                    "Windows 桌面"
+                } else {
+                    "X11 桌面"
+                },
+                self.devices.0,
+            ),
+            Device::Microphone => ("默认麦克风", self.devices.1),
+        };
+        label(
+            ui.painter(),
+            pos2(52., top),
+            Align2::LEFT_CENTER,
+            title,
+            14.,
+            W,
+        );
+        label(
+            ui.painter(),
+            pos2(466., top),
+            Align2::RIGHT_CENTER,
+            if on { "可用" } else { "待检查" },
+            13.,
+            if on {
+                Color32::from_rgb(109, 220, 174)
+            } else {
+                ORANGE
+            },
+        );
+    }
     pub fn save(&mut self, next: Settings) {
         if self.app.settings == next {
             return;
@@ -101,7 +118,8 @@ impl Desktop {
         ctx.data_mut(|data| data.remove::<text_edit::TextEditState>(Id::new("credential")));
         self.confirm = false;
     }
-    pub fn settings(&mut self, ctx: &Context, open: bool) {
+    pub fn show(&mut self, ctx: &Context, page: super::Page) {
+        let open = page == super::Page::Preferences;
         self.app.stop("");
         self.allow_share = false;
         self.show_preferences = open;
@@ -143,7 +161,7 @@ impl Desktop {
             17.,
             W,
         );
-        if chip(ui, rect(363., 162., 107., 30.), "获取密钥 ↗", false, true) {
+        if chip(ui, rect(363., 162., 107., 30.), "获取密钥 ↗", Chip::NORMAL) {
             ui.ctx()
                 .open_url(OpenUrl::new_tab("https://platform.openai.com/api-keys"));
         }
@@ -175,10 +193,18 @@ impl Desktop {
                 13.,
                 W,
             );
-            if chip(ui, rect(302., 259., 73., 33.), "取消", false, true) {
+            if chip(ui, rect(302., 259., 73., 33.), "取消", Chip::NORMAL) {
                 self.confirm = false;
             }
-            if chip(ui, rect(383., 259., 90., 33.), "确认移除", true, ready) {
+            if chip(
+                ui,
+                rect(383., 259., 90., 33.),
+                "确认移除",
+                Chip {
+                    selected: true,
+                    enabled: ready,
+                },
+            ) {
                 self.clear_key(ui.ctx());
                 self.configure(ConfigAction::Remove);
             }
@@ -187,20 +213,34 @@ impl Desktop {
                 ui,
                 rect(47., 259., 97., 33.),
                 "测试连接",
-                false,
-                ready && (has_key || active),
+                Chip {
+                    selected: false,
+                    enabled: ready && (has_key || active),
+                },
             ) {
                 self.configure(ConfigAction::Test);
             }
-            if active && chip(ui, rect(152., 259., 63., 33.), "移除", false, ready) {
+            if active
+                && chip(
+                    ui,
+                    rect(152., 259., 63., 33.),
+                    "移除",
+                    Chip {
+                        selected: false,
+                        enabled: ready,
+                    },
+                )
+            {
                 self.confirm = true;
             }
             if chip(
                 ui,
                 rect(355., 259., 118., 33.),
                 "验证并保存",
-                true,
-                ready && has_key,
+                Chip {
+                    selected: true,
+                    enabled: ready && has_key,
+                },
             ) || submit
             {
                 self.configure(ConfigAction::Save);
@@ -283,7 +323,7 @@ impl Desktop {
         if selected != target {
             self.app.set_target(target.cloned());
         }
-        if chip(ui, rect(418., 289., 51., 31.), "刷新", false, true) {
+        if chip(ui, rect(418., 289., 51., 31.), "刷新", Chip::NORMAL) {
             self.windows = platform::windows();
         }
         label(
@@ -298,8 +338,10 @@ impl Desktop {
             ui,
             rect(390., 332., 79., 31.),
             if next.rates { "已开启" } else { "已关闭" },
-            next.rates,
-            true,
+            Chip {
+                selected: next.rates,
+                enabled: true,
+            },
         ) {
             next.rates = !next.rates;
         }
@@ -328,18 +370,9 @@ impl Desktop {
     fn devices(&mut self, ui: &mut Ui) {
         let p = ui.painter().clone();
         card(&p, rect(26., 145., 468., 213.));
-        status(
-            ui,
-            180.,
-            if cfg!(windows) {
-                "Windows 桌面"
-            } else {
-                "X11 桌面"
-            },
-            self.devices.0,
-        );
-        status(ui, 225., "默认麦克风", self.devices.1);
-        if chip(ui, rect(47., 263., 107., 31.), "重新检测", false, true) {
+        self.status(ui, 180., Device::Desktop);
+        self.status(ui, 225., Device::Microphone);
+        if chip(ui, rect(47., 263., 107., 31.), "重新检测", Chip::NORMAL) {
             self.devices = (platform::trusted(), platform::allowed());
         }
         paragraph(
@@ -407,8 +440,10 @@ impl Desktop {
                 ui,
                 rect(26. + 158. * i as f32, 93., 152., 36.),
                 name,
-                self.tab == i,
-                true,
+                Chip {
+                    selected: self.tab == i,
+                    enabled: true,
+                },
             ) {
                 if i != self.tab {
                     self.clear_key(ui.ctx());
@@ -435,13 +470,16 @@ impl Desktop {
             } else {
                 "打开练习相册"
             },
-            false,
-            true,
+            Chip::NORMAL,
         ) {
-            self.app.practice(!self.app.practice);
-            self.settings(ui.ctx(), false);
+            self.app.set_scope(if self.app.practice {
+                groundrise::runtime::app::Scope::Desktop
+            } else {
+                groundrise::runtime::app::Scope::Album
+            });
+            self.show(ui.ctx(), super::Page::Bar);
         }
-        if chip(ui, rect(176., 495., 66., 33.), "退出", false, true) {
+        if chip(ui, rect(176., 495., 66., 33.), "退出", Chip::NORMAL) {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
         label(
@@ -452,8 +490,8 @@ impl Desktop {
             12.,
             MUTED,
         );
-        if chip(ui, rect(406., 495., 88., 33.), "完成", false, true) {
-            self.settings(ui.ctx(), false);
+        if chip(ui, rect(406., 495., 88., 33.), "完成", Chip::NORMAL) {
+            self.show(ui.ctx(), super::Page::Bar);
         }
     }
 }

@@ -136,9 +136,22 @@ impl Default for Flow {
         }
     }
 }
+/// One decision covers background changes, a new turn, or a fresh
+/// observation required after input. Only the latter forces an upload.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Demand {
+    Background,
+    Turn,
+    AfterInput,
+}
+
 impl Flow {
-    pub fn limit(&self, fast: bool) -> usize {
-        self.size.min(if fast { 832. } else { 1152. }) as usize
+    pub fn limit(&self, pace: super::protocol::Pace) -> usize {
+        self.size.min(if pace == super::protocol::Pace::Fast {
+            832.
+        } else {
+            1152.
+        }) as usize
     }
     pub fn budget(&self) -> Duration {
         Duration::from_secs_f64((self.mean * 4.).clamp(3.2, 10.))
@@ -146,11 +159,12 @@ impl Flow {
     pub fn in_flight(&self) -> bool {
         self.flight.is_some()
     }
-    pub fn required(&self, now: Duration, frame: &Observation, force: bool, turn: bool) -> bool {
+    pub fn required(&self, now: Duration, frame: &Observation, demand: Demand) -> bool {
         !self.in_flight()
-            && (force
+            && (demand == Demand::AfterInput
                 || self.last.as_ref().is_none_or(|(t, f)| {
-                    (turn || now.saturating_sub(*t).as_secs_f64() >= self.interval)
+                    (demand != Demand::Background
+                        || now.saturating_sub(*t).as_secs_f64() >= self.interval)
                         && frame.differs(f)
                 }))
     }

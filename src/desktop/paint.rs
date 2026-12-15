@@ -39,6 +39,26 @@ pub fn read(bytes: &[u8]) -> Result<IconData> {
 pub fn icon() -> Result<IconData> {
     read(ICON)
 }
+// Keep Chinese controls legible on a fresh OS without a CJK language pack.
+// This subset and its full notice ship in assets/fonts.
+const FALLBACK: &[u8] = include_bytes!("../../assets/fonts/CJK-Regular.otf");
+
+fn with_fallback(primary: Option<FontData>) -> FontDefinitions {
+    let mut defs = FontDefinitions::default();
+    if let Some(data) = primary {
+        defs.font_data.insert("cjk".to_owned(), data.into());
+        for list in defs.families.values_mut() {
+            list.push("cjk".to_owned());
+        }
+    }
+    defs.font_data
+        .insert("fallback-sc".into(), FontData::from_static(FALLBACK).into());
+    for list in defs.families.values_mut() {
+        list.push("fallback-sc".into());
+    }
+    defs
+}
+
 pub fn fonts(ctx: &Context) {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
@@ -59,20 +79,14 @@ pub fn fonts(ctx: &Context) {
             ..Default::default()
         })
     });
-    if let Some(id) = id
-        && let Some(data) = db.with_face_data(id, |bytes, index| {
+    let primary = id.and_then(|id| {
+        db.with_face_data(id, |bytes, index| {
             let mut data = FontData::from_owned(bytes.to_vec());
             data.index = index;
             data
         })
-    {
-        let mut defs = FontDefinitions::default();
-        defs.font_data.insert("cjk".to_owned(), data.into());
-        for list in defs.families.values_mut() {
-            list.push("cjk".to_owned());
-        }
-        ctx.set_fonts(defs)
-    }
+    });
+    ctx.set_fonts(with_fallback(primary));
 }
 pub struct Art {
     pub logo: TextureHandle,
@@ -183,7 +197,23 @@ pub fn icon_button(ui: &mut Ui, id: &str, r: Rect, hint: &str) -> Response {
     }
     res
 }
-pub fn chip(ui: &mut Ui, r: Rect, text: &str, selected: bool, enabled: bool) -> bool {
+pub struct Chip {
+    pub selected: bool,
+    pub enabled: bool,
+}
+
+impl Chip {
+    pub const NORMAL: Self = Self {
+        selected: false,
+        enabled: true,
+    };
+    pub const ACCENT: Self = Self {
+        selected: true,
+        enabled: true,
+    };
+}
+pub fn chip(ui: &mut Ui, r: Rect, text: &str, state: Chip) -> bool {
+    let Chip { selected, enabled } = state;
     let resp = ui.interact(
         r,
         ui.auto_id_with(text),
@@ -259,4 +289,23 @@ pub fn sound(p: &Painter, c: Pos2, level: f32) {
 pub fn stop(p: &Painter, c: Pos2) {
     p.circle_filled(c, 12., W);
     p.rect_filled(center(c, 9., 9.), 2., INK);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chinese_controls_do_not_require_system_fonts() {
+        let ctx = Context::default();
+        ctx.set_fonts(with_fallback(None));
+        let _shapes = ctx.run(RawInput::default(), |ctx| {
+            ctx.fonts_mut(|fonts| {
+                let ui = FontId::proportional(15.);
+                assert!(fonts.has_glyphs(
+                    &ui,
+                    "控制电脑练习相册连接权限验证并保存下一张收藏设置独立指针"
+                ));
+            })
+        });
+    }
 }

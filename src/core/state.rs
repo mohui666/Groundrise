@@ -3,10 +3,10 @@
 mod voice;
 use super::{
     actions::{HANDOFF, Operation, Step, Verb},
-    protocol::{self, Platform, Reply},
+    protocol::{self, Pace, Platform, Reply},
     sight::Observation,
     speech::{Audio, Gate, Phrase, Transcript},
-    transport::{Expiry, Flow, Group, Kind, Lane, Packet},
+    transport::{Demand, Expiry, Flow, Group, Kind, Lane, Packet},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -35,7 +35,7 @@ pub struct Status {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Options {
     pub preference: String,
-    pub fast: bool,
+    pub pace: Pace,
     pub local_dictation: bool,
 }
 pub enum Effect {
@@ -51,7 +51,7 @@ pub enum Effect {
 }
 struct Response {
     id: Option<String>,
-    partial: bool,
+    intent: Intent,
     frame: Observation,
     text: String,
     args: String,
@@ -61,7 +61,7 @@ struct Pending {
     ticket: u64,
     id: String,
     op: Operation,
-    partial: bool,
+    intent: Intent,
 }
 struct Cancelled {
     id: Option<String>,
@@ -69,7 +69,7 @@ struct Cancelled {
 }
 struct Turn {
     goal: Option<String>,
-    partial: bool,
+    intent: Intent,
     not_before: Duration,
     after: Option<u64>,
 }
@@ -111,6 +111,16 @@ pub struct Engine {
     held_until: Duration,
     consecutive_disconnects: u8,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Intent {
+    Preview,
+    Complete,
+}
+enum Start {
+    Current,
+    Next(Duration),
+}
+
 impl Engine {
     pub fn active(&self) -> bool {
         self.status.busy || self.status.listening
@@ -122,7 +132,7 @@ impl Engine {
         self.status.busy && self.now < self.held_until
     }
     pub fn capture_limit(&self) -> usize {
-        self.flow.limit(self.options.fast)
+        self.flow.limit(self.options.pace)
     }
     pub fn requires_frame(&self) -> bool {
         self.active()
@@ -173,7 +183,7 @@ impl Engine {
         self.send(protocol::config(
             Platform::current(),
             &self.options.preference,
-            self.options.fast,
+            self.options.pace,
         ))
     }
     fn with_history(&self, goal: &str) -> String {
@@ -201,10 +211,14 @@ impl Engine {
         self.goal = text.trim().to_owned();
         self.consecutive_disconnects = 0;
         self.connect()?;
-        self.schedule(Some(self.goal.clone()), false, Duration::ZERO, false);
+        self.schedule(Some(self.goal.clone()), Intent::Complete, Start::Current);
         Ok(())
     }
-    fn schedule(&mut self, goal: Option<String>, partial: bool, delay: Duration, after: bool) {
+    fn schedule(&mut self, goal: Option<String>, intent: Intent, start: Start) {
+        let (delay, after) = match start {
+            Start::Current => (Duration::ZERO, false),
+            Start::Next(delay) => (delay, true),
+        };
         self.status.busy = true;
         self.status.summary = if !self.status.connected {
             "正在连接"
@@ -221,7 +235,7 @@ impl Engine {
         };
         self.request = Some(Turn {
             goal,
-            partial,
+            intent,
             not_before: self.now + delay,
             after,
         });
@@ -268,9 +282,8 @@ impl Engine {
             self.interrupt()?;
             self.schedule(
                 Some(self.with_history(&self.goal)),
-                false,
-                Duration::ZERO,
-                true,
+                Intent::Complete,
+                Start::Next(Duration::ZERO),
             );
         }
         Ok(())
@@ -323,7 +336,14 @@ impl Engine {
         if ready && self.flow.in_flight() {
             return Ok(());
         }
-        if self.flow.required(self.now, &frame, after, ready) {
+        let demand = if after {
+            Demand::AfterInput
+        } else if ready {
+            Demand::Turn
+        } else {
+            Demand::Background
+        };
+        if self.flow.required(self.now, &frame, demand) {
             self.send_frame(&frame)?;
         }
         if !ready {
@@ -349,7 +369,7 @@ impl Engine {
         self.last_inference = Some(self.now);
         self.response = Some(Response {
             id: None,
-            partial: job.partial,
+            intent: job.intent,
             frame,
             text: String::new(),
             args: String::new(),
@@ -371,9 +391,13 @@ impl Engine {
         );
         self.consecutive_disconnects += 1;
         self.status.reconnects += 1;
-        let partial = self.response.as_ref().is_some_and(|r| r.partial)
-            || self.request.as_ref().is_some_and(|r| r.partial)
-            || self.pending.as_ref().is_some_and(|p| p.partial);
+        let intent = self
+            .response
+            .as_ref()
+            .map(|r| r.intent)
+            .or_else(|| self.request.as_ref().map(|r| r.intent))
+            .or_else(|| self.pending.as_ref().map(|p| p.intent))
+            .unwrap_or(Intent::Complete);
         if let Some(action) = self.pending.take() {
             self.record(&action.op);
         }
@@ -385,7 +409,7 @@ impl Engine {
                 "恢复会话。先观察当前画面，不要重放可能已生效的输入。{}",
                 self.with_history(&self.goal)
             );
-            self.schedule(Some(detail), partial, Duration::ZERO, true);
+            self.schedule(Some(detail), intent, Start::Next(Duration::ZERO));
         }
         self.status.summary = "正在恢复连接".into();
         Ok(())
@@ -551,7 +575,7 @@ impl Engine {
             }
             "input_audio_buffer.committed" if self.status.speech_direct => {
                 self.voice.started = false;
-                self.schedule(None, false, Duration::ZERO, false);
+                self.schedule(None, Intent::Complete, Start::Current);
             }
             "response.created" => {
                 let id = e["response"]["id"]
@@ -582,7 +606,7 @@ impl Engine {
                     if r.text.len() < 32_768 {
                         r.text.push_str(delta);
                     }
-                    if !r.partial
+                    if r.intent == Intent::Complete
                         && let Some(answer) = protocol::answer(&r.text)
                     {
                         self.status.message = answer.chars().take(800).collect();
@@ -631,7 +655,7 @@ impl Engine {
         match reply {
             Reply::Invoke { call, op } => {
                 self.status.message.clear();
-                if r.partial && !op.can_preview() {
+                if r.intent == Intent::Preview && !op.can_preview() {
                     self.send(protocol::output(
                         &call,
                         "Not applied. Await the complete instruction.",
@@ -642,7 +666,7 @@ impl Engine {
                         &call,
                         "User input. Recheck the next image.",
                     ))?;
-                    self.schedule(None, r.partial, Duration::ZERO, true);
+                    self.schedule(None, r.intent, Start::Next(Duration::ZERO));
                 } else {
                     let ticket = self.next();
                     self.status.summary = op.progress().to_owned();
@@ -650,7 +674,7 @@ impl Engine {
                         ticket,
                         id: call,
                         op: op.clone(),
-                        partial: r.partial,
+                        intent: r.intent,
                     });
                     self.effects.push_back(Effect::Execute {
                         ticket,
@@ -659,11 +683,13 @@ impl Engine {
                     });
                 }
             }
-            _ if r.partial => self.finish_turn(),
+            _ if r.intent == Intent::Preview => self.finish_turn(),
             Reply::Handoff => self.stop(HANDOFF),
-            Reply::Wait | Reply::Silent => {
-                self.schedule(None, false, Duration::from_millis(340), true)
-            }
+            Reply::Wait | Reply::Silent => self.schedule(
+                None,
+                Intent::Complete,
+                Start::Next(Duration::from_millis(340)),
+            ),
             Reply::Answer(text) => {
                 self.status.message = text;
                 self.finish_turn();
@@ -703,10 +729,14 @@ impl Engine {
                     "Input dispatched. Effect unverified. Check the next image, use WAIT while loading, then continue."
                 };
                 self.send(protocol::output(&action.id, text))?;
-                if terminal || action.partial {
+                if terminal || action.intent == Intent::Preview {
                     self.finish_turn();
                 } else {
-                    self.schedule(None, false, Duration::from_millis(105), true);
+                    self.schedule(
+                        None,
+                        Intent::Complete,
+                        Start::Next(Duration::from_millis(105)),
+                    );
                 }
             }
             Err(error) => {
@@ -718,10 +748,14 @@ impl Engine {
                         &action.id,
                         &format!("Not applied. {reason} Inspect the new screen and adjust."),
                     ))?;
-                    if action.partial {
+                    if action.intent == Intent::Preview {
                         self.finish_turn();
                     } else {
-                        self.schedule(None, false, Duration::from_millis(165), true);
+                        self.schedule(
+                            None,
+                            Intent::Complete,
+                            Start::Next(Duration::from_millis(165)),
+                        );
                     }
                 }
             }

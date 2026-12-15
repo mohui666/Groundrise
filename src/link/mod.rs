@@ -20,9 +20,9 @@ fn emit(packet: &Packet) -> Result<()> {
     out.flush()?;
     Ok(())
 }
-async fn serve(interactive: bool) -> Result<()> {
+async fn serve(access: vault::Access) -> Result<()> {
     vault::parent()?;
-    let key = Arc::new(vault::load(interactive)?);
+    let key = Arc::new(vault::load(access)?);
     emit(&Packet::new(
         Kind::Profile,
         "",
@@ -101,7 +101,8 @@ fn read_input() -> Result<vault::Secret> {
 }
 async fn command(cmd: &str) -> Result<()> {
     let info = match cmd {
-        "--serve" | "--authorize-session" => return serve(cmd == "--authorize-session").await,
+        "--serve" => return serve(vault::Access::Quiet).await,
+        "--authorize-session" => return serve(vault::Access::Interactive).await,
         "setup" | "login" | "--test-input" | "--save-input" => {
             let secret = if matches!(cmd, "setup" | "login") {
                 Zeroizing::new(rpassword::prompt_password("OpenAI API Key（输入隐藏） ")?)
@@ -120,15 +121,15 @@ async fn command(cmd: &str) -> Result<()> {
             }
         }
         "connect" => {
-            drop(vault::load(true)?);
+            drop(vault::load(vault::Access::Interactive)?);
             "系统凭据已连接。"
         }
         "status" => {
-            drop(vault::load(false)?);
+            drop(vault::load(vault::Access::Quiet)?);
             "API 已配置。"
         }
         "test" => {
-            let key = vault::load(false)?;
+            let key = vault::load(vault::Access::Quiet)?;
             socket::verify(&key).await?;
             println!("已连接 {MODEL} 和 {TRANSCRIBE}。");
             return Ok(());

@@ -4,6 +4,13 @@
 use serde::Serialize;
 use std::time::Duration;
 
+#[derive(Default, Clone, Copy)]
+pub struct PanelState {
+    pub active: bool,
+    pub wide: bool,
+    pub reduced: bool,
+}
+
 #[derive(Default, Clone, Debug)]
 struct Spring {
     position: f64,
@@ -11,9 +18,9 @@ struct Spring {
     goal: f64,
 }
 impl Spring {
-    fn advance(&mut self, dt: f64, goal: f64, reduced: bool) {
+    fn advance(&mut self, dt: f64, goal: f64, panel: PanelState) {
         self.goal = goal;
-        if reduced {
+        if panel.reduced {
             self.position = goal;
             self.velocity = 0.;
             return;
@@ -81,15 +88,14 @@ impl Default for Appearance {
     }
 }
 impl Morph {
-    pub fn step(&mut self, now: Duration, active: bool, long: bool, reduced: bool) -> Appearance {
+    pub fn step(&mut self, now: Duration, panel: PanelState) -> Appearance {
         let delta = now
             .saturating_sub(self.last.replace(now).unwrap_or(now))
             .as_secs_f64();
-        let small = self.minimized || (active && !self.editing);
-        self.fold
-            .advance(delta, if small { 1. } else { 0. }, reduced);
+        let small = self.minimized || (panel.active && !self.editing);
+        self.fold.advance(delta, if small { 1. } else { 0. }, panel);
         self.wide
-            .advance(delta, if long { 1. } else { 0. }, reduced);
+            .advance(delta, if panel.wide { 1. } else { 0. }, panel);
         let t = self.fold.position;
         let phase = t.clamp(0., 1.);
         let w = 282. + 110. * self.wide.position;
@@ -122,23 +128,29 @@ mod tests {
         for rate in [30., 60., 120., 144.] {
             let mut m = Morph::default();
             let at = |frame: i32| Duration::from_secs_f64(frame as f64 / rate);
-            m.step(at(0), false, false, false);
+            m.step(at(0), PanelState::default());
             m.minimized = true;
             let mut p = Appearance::default();
             for i in 1..=(rate as i32 / 10) {
-                p = m.step(at(i), false, false, false);
+                p = m.step(at(i), PanelState::default());
             }
             assert!(p.width < 275. && p.width > 47.);
             m.minimized = false;
-            let reversed = m.step(at(rate as i32 / 10), false, false, false);
+            let reversed = m.step(at(rate as i32 / 10), PanelState::default());
             assert!((p.width - reversed.width).abs() < 0.00001);
             for i in (rate as i32 / 10 + 1)..rate as i32 {
-                p = m.step(at(i), false, false, false);
+                p = m.step(at(i), PanelState::default());
             }
             assert_eq!(p.width, 282.);
             assert!(!p.moving);
             m.minimized = true;
-            let v = m.step(at(180), false, false, true);
+            let v = m.step(
+                at(180),
+                PanelState {
+                    reduced: true,
+                    ..Default::default()
+                },
+            );
             assert_eq!((v.width, v.sky, v.text), (39., 1., 0.));
         }
     }

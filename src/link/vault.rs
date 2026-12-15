@@ -2,6 +2,18 @@
 //! stdin, but there is no command that returns a stored key or accepts it in argv.
 use anyhow::{Context, Result, ensure};
 use zeroize::Zeroizing;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Quiet,
+    Interactive,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Install {
+    Bundle,
+    Standalone,
+}
+
 pub type Secret = Zeroizing<String>;
 pub const MISSING: &str = "尚未配置 API Key，请打开设置。";
 pub fn validate(key: &str) -> Result<()> {
@@ -11,8 +23,8 @@ pub fn validate(key: &str) -> Result<()> {
     );
     Ok(())
 }
-pub fn load(interactive: bool) -> Result<Secret> {
-    let key = store::read(interactive)?;
+pub fn load(access: Access) -> Result<Secret> {
+    let key = store::read(access)?;
     validate(&key)?;
     Ok(key)
 }
@@ -31,19 +43,19 @@ pub fn parent() -> Result<()> {
     );
     let exe = std::env::current_exe()?.canonicalize()?;
     let dir = exe.parent().context("组件安装不完整。")?;
-    let (expected, packaged) = if cfg!(target_os = "macos") && dir.ends_with("Contents/Helpers") {
-        (dir.join("../MacOS/Groundrise"), true)
+    let (expected, install) = if cfg!(target_os = "macos") && dir.ends_with("Contents/Helpers") {
+        (dir.join("../MacOS/Groundrise"), Install::Bundle)
     } else {
         (
             dir.join(format!("groundrise{}", std::env::consts::EXE_SUFFIX)),
-            false,
+            Install::Standalone,
         )
     };
     store::verify(
         &expected
             .canonicalize()
             .context("未找到 Groundrise 主程序。")?,
-        packaged,
+        install,
     )
 }
 #[cfg(target_os = "macos")]
@@ -68,8 +80,8 @@ mod store {
     unsafe extern "C" {
         fn SecKeychainSetUserInteractionAllowed(state: u8) -> i32;
     }
-    pub fn read(interactive: bool) -> Result<Secret> {
-        if !interactive {
+    pub fn read(access: Access) -> Result<Secret> {
+        if access == Access::Quiet {
             // SAFETY: Disables optional dialogs in this helper process only.
             let status = unsafe { SecKeychainSetUserInteractionAllowed(0) };
             ensure!(status == 0, "钥匙串未连接。");
@@ -113,7 +125,7 @@ mod store {
             Err(_) => anyhow::bail!("无法移除钥匙串配置。"),
         }
     }
-    pub fn verify(expected: &Path, packaged: bool) -> Result<()> {
+    pub fn verify(expected: &Path, install: Install) -> Result<()> {
         // SAFETY: getppid has no arguments or pointers.
         let pid = unsafe { libc::getppid() };
         ensure!(pid > 1, "连接组件缺少主程序。");
@@ -134,7 +146,7 @@ mod store {
             executable.canonicalize()? == expected,
             "请从 Groundrise 打开连接。"
         );
-        if packaged {
+        if install == Install::Bundle {
             let req = SecRequirement::from_str("identifier \"io.mohui666.Groundrise\"")?;
             code.check_validity(Flags::default(), &req)
                 .context("主程序签名无效。")?;
@@ -168,7 +180,7 @@ mod store {
         command
     }
     const HELP: &str = "需要 libsecret-tools 和已解锁的系统密钥环。";
-    pub fn read(_: bool) -> Result<Secret> {
+    pub fn read(_: Access) -> Result<Secret> {
         let out = command("lookup").output().context(HELP)?;
         ensure!(out.status.success(), MISSING);
         let data = Zeroizing::new(out.stdout);
@@ -201,7 +213,7 @@ mod store {
         );
         Ok(())
     }
-    pub fn verify(expected: &Path, _: bool) -> Result<()> {
+    pub fn verify(expected: &Path, _: Install) -> Result<()> {
         // SAFETY: getppid has no arguments or pointers.
         let pid = unsafe { libc::getppid() };
         ensure!(
@@ -224,7 +236,7 @@ mod store {
     fn target() -> Vec<u16> {
         "io.mohui666.Groundrise.Realtime\0".encode_utf16().collect()
     }
-    pub fn read(_: bool) -> Result<Secret> {
+    pub fn read(_: Access) -> Result<Secret> {
         let mut entry = ptr::null_mut();
         // SAFETY: null-terminated name; on success Windows allocates one
         // credential and its blob. Copy out and free the single allocation.
@@ -273,7 +285,7 @@ mod store {
         );
         Ok(())
     }
-    pub fn verify(expected: &Path, _: bool) -> Result<()> {
+    pub fn verify(expected: &Path, _: Install) -> Result<()> {
         use std::{ffi::OsString, os::windows::ffi::OsStringExt};
         // SAFETY: enumerate the current process snapshot using the documented
         // structure size and close both handles before inspecting their results.

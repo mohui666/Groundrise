@@ -43,8 +43,9 @@ where
         .context("无法使用麦克风，请检查系统权限。")?;
     Ok(stream)
 }
-pub fn microphone(local: bool, tx: Sender<Sound>) -> Result<Mic> {
-    ensure!(!local, "此平台仅支持实时语音。");
+use crate::runtime::microphone::Dictation;
+pub fn microphone(mode: Dictation, tx: Sender<Sound>) -> Result<Mic> {
+    ensure!(mode == Dictation::Realtime, "此平台仅支持实时语音。");
     let device = cpal::default_host()
         .default_input_device()
         .context("未检测到麦克风。")?;

@@ -1,4 +1,5 @@
 use super::{Session, is_private, query, x};
+use crate::platform::Button;
 use crate::{
     core::{
         actions::{HANDOFF, KeyChord, Verb},
@@ -227,7 +228,8 @@ impl Session {
             .translate_coordinates(self.root, id, p.x as i16, p.y as i16)?
             .reply()?)
     }
-    fn button(&self, target: Option<u32>, p: Point, detail: u8, down: bool) -> Result<()> {
+    fn button(&self, target: Option<u32>, p: Point, detail: u8, button: Button) -> Result<()> {
+        let down = button == Button::Down;
         let response_type = if down {
             x::BUTTON_PRESS_EVENT
         } else {
@@ -266,7 +268,8 @@ impl Session {
             self.fake(response_type, detail, 0, 0)
         }
     }
-    fn motion(&self, target: Option<u32>, p: Point, held: bool) -> Result<()> {
+    fn motion(&self, target: Option<u32>, p: Point, button: Button) -> Result<()> {
+        let held = button == Button::Down;
         let Some(event) = target else {
             return self.fake(x::MOTION_NOTIFY_EVENT, 0, p.x as i16, p.y as i16);
         };
@@ -308,7 +311,7 @@ impl Session {
         } else {
             Some(self.target(task, start)?)
         };
-        self.motion(target, start, false)?;
+        self.motion(target, start, Button::Up)?;
         if task.step.action == Verb::Move {
             return Ok(());
         }
@@ -333,7 +336,7 @@ impl Session {
                 task.delay([67, 42, 22])
             }
             task.check()?;
-            self.button(target, start, button, true)?;
+            self.button(target, start, button, Button::Down)?;
             let mut last = start;
             let moving = (|| -> Result<()> {
                 if let Some(end) = task.end
@@ -342,7 +345,7 @@ impl Session {
                     for i in 1..=16 {
                         task.check()?;
                         last = start.towards(end, f64::from(i) / 16.);
-                        self.motion(target, last, true)?;
+                        self.motion(target, last, Button::Down)?;
                         task.delay([18, 9, 5]);
                     }
                 } else {
@@ -350,7 +353,7 @@ impl Session {
                 }
                 Ok(())
             })();
-            let release = self.button(target, last, button, false);
+            let release = self.button(target, last, button, Button::Up);
             moving?;
             release?;
         }

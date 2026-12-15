@@ -169,7 +169,8 @@ impl Mouse<'_> {
         }
         Ok(())
     }
-    fn glide(&self, p: &mut Point, to: Point, drag: bool) -> Result<()> {
+    fn glide(&self, p: &mut Point, to: Point, button: crate::platform::Button) -> Result<()> {
+        let drag = button == crate::platform::Button::Down;
         let steps = if drag {
             32
         } else {
@@ -200,7 +201,11 @@ impl Mouse<'_> {
         if self.window.is_none() {
             let current = Event::new(None).context("没有系统指针。")?;
             let from = Event::location(Some(&current));
-            self.glide(&mut Point::new(from.x, from.y), p, false)?;
+            self.glide(
+                &mut Point::new(from.x, from.y),
+                p,
+                crate::platform::Button::Up,
+            )?;
         }
         if self.task.step.action == Verb::Move {
             return Ok(());
@@ -216,7 +221,7 @@ impl Mouse<'_> {
             let mut cursor = p;
             let result = if let Some(end) = self.task.end {
                 self.task.delay([125, 70, 40]);
-                self.glide(&mut cursor, end, true)
+                self.glide(&mut cursor, end, crate::platform::Button::Down)
             } else {
                 self.task.delay([45, 23, 12]);
                 Ok(())

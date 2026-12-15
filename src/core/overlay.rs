@@ -47,8 +47,8 @@ fn width(text: &str, size: f64) -> f64 {
         .map(|ch| if ch.is_ascii() { size * 0.59 } else { size })
         .sum()
 }
-pub fn measure(title: &str, caption: &str, numbered: bool) -> (f64, f64) {
-    let pad = if numbered { 54. } else { 28. };
+pub fn measure(title: &str, caption: &str, number: Option<usize>) -> (f64, f64) {
+    let pad = if number.is_some() { 54. } else { 28. };
     let heading = width(title, 14.);
     if caption.is_empty() {
         return ((heading.ceil() + pad).clamp(58., 280.), 36.);
@@ -219,7 +219,7 @@ impl Ink {
         }
         avoid.extend(self.cards.iter().map(|c| c.hit.rect));
         for c in &mut self.cards {
-            let (w, h) = measure(&c.title, &c.caption, c.number.is_some());
+            let (w, h) = measure(&c.title, &c.caption, c.number);
             let canvas = Canvas {
                 screen: area,
                 avoid: &avoid,

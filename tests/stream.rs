@@ -29,7 +29,7 @@ fn album_is_shared_and_clickable() -> Result<()> {
 #[test]
 fn api_has_only_input_and_ink() {
     for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
-        let c = config(platform, "测试", true);
+        let c = config(platform, "测试", Pace::Fast);
         let s = &c["session"];
         assert!(
             s["instructions"]
@@ -56,13 +56,13 @@ fn one_frame_in_flight_and_late_receipts() -> Result<()> {
     let mut f = Flow::default();
     let a = frame(1)?;
     let now = D::ZERO;
-    assert!(f.required(now, &a, false, false));
+    assert!(f.required(now, &a, Demand::Background));
     f.queued("a".into(), now, &a);
-    assert!(!f.required(now, &a, true, true));
+    assert!(!f.required(now, &a, Demand::AfterInput));
     f.delivered("a", now);
     assert_eq!(f.tick(D::from_millis(3350)), Expiry::Healthy);
     assert_eq!(f.tick(D::from_millis(3500)), Expiry::Refresh);
-    assert!(f.limit(false) < 960);
+    assert!(f.limit(Pace::Standard) < 960);
     f.queued("b".into(), D::from_secs(4), &a);
     assert_eq!(
         f.acknowledge("a", D::from_secs(5)).remove.as_deref(),
@@ -74,7 +74,7 @@ fn one_frame_in_flight_and_late_receipts() -> Result<()> {
     assert_eq!(f.tick(D::from_secs(8)), Expiry::Reconnect);
     assert!(f.acknowledge("b", D::from_secs(8)).accepted);
     assert!(!f.acknowledge("b", D::from_secs(8)).accepted);
-    assert!(!f.required(D::from_secs(20), &a, false, false));
+    assert!(!f.required(D::from_secs(20), &a, Demand::Background));
     f.queued("c".into(), D::from_secs(20), &a);
     assert_eq!(f.tick(D::from_secs(31)), Expiry::Reconnect);
     Ok(())

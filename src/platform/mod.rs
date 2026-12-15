@@ -50,6 +50,13 @@ impl Window {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Button {
+    Up,
+    Down,
+}
+
 #[derive(Default, Clone)]
 pub struct Cancel(Arc<AtomicBool>);
 impl Cancel {

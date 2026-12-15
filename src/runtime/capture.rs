@@ -192,11 +192,11 @@ impl Capture {
             })?;
         Ok(guard)
     }
-    pub fn request(&self, limit: usize, force: bool) {
+    pub fn set_limit(&self, limit: usize) {
         self.feed.0.limit.store(limit, Ordering::Relaxed);
-        if force {
-            self.feed.0.force.store(true, Ordering::Release);
-        }
+    }
+    pub fn refresh(&self) {
+        self.feed.0.force.store(true, Ordering::Release);
     }
     pub fn received(&self) -> u64 {
         self.feed.0.count.load(Ordering::Relaxed)

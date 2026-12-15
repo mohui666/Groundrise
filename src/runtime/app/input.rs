@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail};
 use crossbeam_channel::{TryRecvError, bounded};
 use std::{thread, time::Duration};
 impl App {
-    pub(super) fn place(&mut self, p: Point, press: bool, system: bool) {
+    pub(super) fn place(&mut self, p: Point) {
         let prior = self
             .pointer
             .as_ref()
@@ -26,8 +26,8 @@ impl App {
         });
         self.pointer = Some(Pointer {
             point: prior,
-            pressed: press,
-            system,
+            pressed: false,
+            system: self.settings.system && !self.practice,
         });
         self.pointer_until = None;
     }
@@ -86,7 +86,7 @@ impl App {
         self.clear();
         if let Some(p) = start {
             let system = self.settings.system && !self.practice;
-            self.place(p, false, system);
+            self.place(p);
             if !self.practice
                 && self.surface.panel.contains(p)
                 && (system || self.selected.is_none())

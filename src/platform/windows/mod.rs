@@ -105,6 +105,12 @@ pub fn restore_focus(w: &Window) {
         }
     }
 }
+pub fn overlay_available() -> bool {
+    use windows_sys::Win32::Graphics::Dwm::DwmIsCompositionEnabled;
+    let mut enabled = 0;
+    // SAFETY: Read-only DWM query with a writable BOOL out parameter.
+    unsafe { DwmIsCompositionEnabled(&mut enabled) >= 0 && enabled != 0 }
+}
 pub fn exclude_capture(id: isize) {
     if pid(id as HWND) as u32 == std::process::id() {
         // SAFETY: Only our own top-level UI windows are marked.

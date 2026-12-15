@@ -41,7 +41,7 @@ fn summary(app: &App) {
 }
 pub fn practice() -> Result<()> {
     let mut app = App::default();
-    app.practice(true);
+    app.set_scope(super::app::Scope::Album);
     app.submit("请用两个箭头分别指出「下一张」和「收藏」，每个旁边解释一句。只标注，不要点击。")?;
     wait(&mut app, 45, |a| !a.engine.status.busy)?;
     summary(&app);
@@ -83,7 +83,7 @@ pub fn voice(path: &Path) -> Result<()> {
         .samples::<i16>()
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut app = App::default();
-    app.practice(true);
+    app.set_scope(super::app::Scope::Album);
     app.simulate_voice()?;
     wait(&mut app, 25, App::ready_for_voice)?;
     let start = Instant::now();

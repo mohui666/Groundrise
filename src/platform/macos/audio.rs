@@ -101,9 +101,10 @@ pub fn allowed() -> bool {
         })
     }
 }
-pub fn microphone(local: bool, tx: Sender<Sound>) -> Result<Mic> {
+use crate::runtime::microphone::Dictation;
+pub fn microphone(mode: Dictation, tx: Sender<Sound>) -> Result<Mic> {
     ensure!(allowed(), "请在设置中开启麦克风。");
-    let dictation = if local {
+    let dictation = if mode == Dictation::Local {
         Some(Local::start(tx.clone())?)
     } else {
         None

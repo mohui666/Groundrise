@@ -1,8 +1,9 @@
-//! Match the visible surface on X11 desktops without alpha compositing.
+//! Match the visible surface on desktops without alpha compositing.
 //! Only the Groundrise window gets a shape. Wayland uses the inline UI.
 use super::Desktop;
 use eframe::egui::*;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+#[cfg(target_os = "linux")]
 use x11rb::{
     connection::Connection,
     protocol::{
@@ -12,12 +13,14 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
+#[cfg(target_os = "linux")]
 pub struct Mask {
     conn: RustConnection,
     id: u32,
     applied: Vec<Rectangle>,
 }
 
+#[cfg(target_os = "linux")]
 impl Mask {
     pub fn for_window(cc: &eframe::CreationContext<'_>) -> Option<Self> {
         let id = match cc.window_handle().ok()?.as_raw() {
@@ -138,5 +141,78 @@ impl Desktop {
         if mask.apply(rows).is_err() {
             self.mask = None;
         }
+    }
+}
+
+#[cfg(windows)]
+#[derive(PartialEq, Eq)]
+struct Rectangle {
+    x: i16,
+    y: i16,
+    width: u16,
+    height: u16,
+}
+
+#[cfg(windows)]
+pub struct Mask {
+    id: isize,
+    applied: Vec<Rectangle>,
+}
+
+#[cfg(windows)]
+impl Mask {
+    pub fn for_window(cc: &eframe::CreationContext<'_>) -> Option<Self> {
+        if let RawWindowHandle::Win32(h) = cc.window_handle().ok()?.as_raw() {
+            Some(Self {
+                id: h.hwnd.get(),
+                applied: Vec::new(),
+            })
+        } else {
+            None
+        }
+    }
+    fn apply(&mut self, rows: Vec<Rectangle>) -> anyhow::Result<()> {
+        use std::ptr::null_mut;
+        use windows_sys::Win32::Graphics::Gdi::{
+            CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
+        };
+        if self.applied == rows {
+            return Ok(());
+        }
+        // SAFETY: The window belongs to this App and is live during update.
+        // GDI regions are created and released locally except for the final
+        // region, whose ownership transfers to USER32 on success.
+        unsafe {
+            let union = if rows.is_empty() {
+                null_mut()
+            } else {
+                let region = CreateRectRgn(0, 0, 0, 0);
+                anyhow::ensure!(!region.is_null(), "无法创建浮窗区域。");
+                for row in &rows {
+                    let (x, y) = (i32::from(row.x), i32::from(row.y));
+                    let part =
+                        CreateRectRgn(x, y, x + i32::from(row.width), y + i32::from(row.height));
+                    if part.is_null() {
+                        DeleteObject(region);
+                        anyhow::bail!("无法绘制浮窗。")
+                    }
+                    let result = CombineRgn(region, region, part, RGN_OR);
+                    DeleteObject(part);
+                    if result == 0 {
+                        DeleteObject(region);
+                        anyhow::bail!("无法合并浮窗区域。")
+                    }
+                }
+                region
+            };
+            if SetWindowRgn(self.id as _, union, 1) == 0 {
+                if !union.is_null() {
+                    DeleteObject(union);
+                }
+                anyhow::bail!("无法应用浮窗形状。")
+            }
+        }
+        self.applied = rows;
+        Ok(())
     }
 }

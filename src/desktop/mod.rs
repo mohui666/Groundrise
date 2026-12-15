@@ -1,11 +1,10 @@
 //! A native Rust control surface for Windows and Linux. All session and
 //! credential work goes through the same App as the Mac presentation.
 mod ink;
+mod mask;
 mod paint;
 mod settings;
 mod strip;
-#[cfg(target_os = "linux")]
-mod xshape;
 use anyhow::Result;
 use eframe::egui::*;
 use groundrise::{
@@ -20,10 +19,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 fn inline_guides() -> bool {
-    #[cfg(target_os = "linux")]
-    return !platform::overlay_available();
-    #[cfg(windows)]
-    false
+    !platform::overlay_available()
 }
 
 pub fn run(command: &str) -> Result<()> {
@@ -79,7 +75,11 @@ pub fn run(command: &str) -> Result<()> {
             cc.egui_ctx.set_visuals(Visuals::dark());
             let mut app = App::default();
             app.set_settings(settings::load());
-            app.practice(practice);
+            app.set_scope(if practice {
+                groundrise::runtime::app::Scope::Album
+            } else {
+                groundrise::runtime::app::Scope::Desktop
+            });
             app.expand();
             app.configure(ConfigAction::Status, Default::default())?;
             Ok(Box::new(Desktop {
@@ -102,8 +102,7 @@ pub fn run(command: &str) -> Result<()> {
                 screen: bounds,
                 last_display: Instant::now(),
                 inline: inline_guides(),
-                #[cfg(target_os = "linux")]
-                mask: xshape::Mask::for_window(cc),
+                mask: mask::Mask::for_window(cc),
                 last_front: None,
                 shortcut: Shortcut::default(),
                 last_keys: None,
@@ -115,6 +114,11 @@ pub fn run(command: &str) -> Result<()> {
     )
     .map_err(|_| anyhow::anyhow!("无法打开 Groundrise，请检查图形驱动和桌面会话。"))?;
     Ok(())
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Preferences,
+    Bar,
 }
 struct Desktop {
     app: App,
@@ -136,8 +140,7 @@ struct Desktop {
     screen: Region,
     last_display: Instant,
     inline: bool,
-    #[cfg(target_os = "linux")]
-    mask: Option<xshape::Mask>,
+    mask: Option<mask::Mask>,
     last_front: Option<Instant>,
     shortcut: Shortcut,
     last_keys: Option<Instant>,
@@ -276,11 +279,10 @@ impl eframe::App for Desktop {
         if self.initial && !self.app.busy_api() {
             self.initial = false;
             if !self.app.configured {
-                self.settings(ctx, true);
+                self.show(ctx, Page::Preferences);
             }
         }
         self.fit(ctx);
-        #[cfg(target_os = "linux")]
         self.clip_background(ctx);
         #[cfg(debug_assertions)]
         if self.preview && self.app.surface.panel.w > 500. {
@@ -302,7 +304,7 @@ impl eframe::App for Desktop {
             }
         });
         if !self.show_preferences {
-            ink::present(ctx, &self.app, self.inline);
+            ink::present(ctx, self);
         }
         if self.app.appearance.moving {
             ctx.request_repaint();

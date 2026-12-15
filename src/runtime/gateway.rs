@@ -48,18 +48,23 @@ impl Gateway {
     }
 }
 
-fn helper(paired: bool) -> Result<PathBuf> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Helper {
+    Bundled,
+    Paired,
+}
+fn helper(kind: Helper) -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     let dir = exe.parent().context("程序目录无效。")?;
     if cfg!(target_os = "macos") && dir.ends_with("Contents/MacOS") {
         let root = dir.parent().context("应用安装不完整。")?;
-        return Ok(root.join("Helpers").join(if paired {
+        return Ok(root.join("Helpers").join(if kind == Helper::Paired {
             "GroundrisePaired"
         } else {
             "GroundriseLink"
         }));
     }
-    ensure!(!paired, "未安装升级用的连接组件。");
+    ensure!(kind == Helper::Bundled, "未安装升级用的连接组件。");
     Ok(dir.join(format!("groundrise-link{}", std::env::consts::EXE_SUFFIX)))
 }
 fn command(path: PathBuf, cmd: &str) -> Command {
@@ -83,9 +88,9 @@ impl Drop for Process {
         drop(self.0.wait());
     }
 }
-fn spawn(paired: bool) -> Result<(Process, Receiver<Packet>)> {
+fn spawn(kind: Helper) -> Result<(Process, Receiver<Packet>)> {
     let mut child = Process(
-        command(helper(paired)?, "--serve")
+        command(helper(kind)?, "--serve")
             .stderr(Stdio::null())
             .spawn()
             .context("请安装完整的 Groundrise 连接组件。")?,
@@ -117,17 +122,17 @@ fn spawn(paired: bool) -> Result<(Process, Receiver<Packet>)> {
     Ok((child, recv))
 }
 fn route(rx: Receiver<Packet>, events: &Sender<Packet>) -> Result<()> {
-    let (mut proc, mut packets) = spawn(false)?;
+    let (mut proc, mut packets) = spawn(Helper::Bundled)?;
     let mut profile = packets
         .recv_timeout(Duration::from_secs(9))
         .context("连接组件启动超时。")?;
     let mut paired = false;
     if profile.kind == Kind::Error
         && profile.body.contains("钥匙串未连接")
-        && helper(true).is_ok_and(|p| p.is_file())
+        && helper(Helper::Paired).is_ok_and(|p| p.is_file())
     {
         paired = true;
-        (proc, packets) = spawn(true)?;
+        (proc, packets) = spawn(Helper::Paired)?;
         profile = packets
             .recv_timeout(Duration::from_secs(9))
             .context("未能连接已配对的组件。")?;
@@ -168,7 +173,7 @@ fn route(rx: Receiver<Packet>, events: &Sender<Packet>) -> Result<()> {
     }
 }
 
-fn existing(test: bool) -> Result<String> {
+fn existing(action: ConfigAction) -> Result<String> {
     let app = Gateway::open()?;
     let deadline = Instant::now() + Duration::from_secs(22);
     let (mut screen, mut speech) = (false, false);
@@ -178,10 +183,13 @@ fn existing(test: bool) -> Result<String> {
             .recv_deadline(deadline)
             .context("连接测试超时。")?;
         match msg.kind {
-            Kind::Profile if !test => return Ok(msg.body),
+            Kind::Profile if action == ConfigAction::Status => return Ok(msg.body),
             Kind::Profile => {
                 for (ch, config) in [
-                    ("screen", protocol::config(Platform::current(), "", false)),
+                    (
+                        "screen",
+                        protocol::config(Platform::current(), "", protocol::Pace::Standard),
+                    ),
                     ("speech", protocol::speech_config()),
                 ] {
                     app.send(Packet::new(Kind::Open, ch, ch))?;
@@ -218,8 +226,8 @@ fn existing(test: bool) -> Result<String> {
 }
 pub fn configure(action: ConfigAction, secret: Zeroizing<String>) -> Result<String> {
     let task = match action {
-        ConfigAction::Status => return existing(false),
-        ConfigAction::Test if secret.trim().is_empty() => return existing(true),
+        ConfigAction::Status => return existing(action),
+        ConfigAction::Test if secret.trim().is_empty() => return existing(action),
         ConfigAction::Test => "--test-input",
         ConfigAction::Save => "--save-input",
         ConfigAction::Remove => "logout",
@@ -232,7 +240,7 @@ pub fn configure(action: ConfigAction, secret: Zeroizing<String>) -> Result<Stri
             "请填写有效的 API Key。"
         );
     }
-    let mut cli = command(helper(false)?, task);
+    let mut cli = command(helper(Helper::Bundled)?, task);
     cli.stderr(Stdio::piped());
     let mut child = cli.spawn().context("未找到 Groundrise 连接组件。")?;
     let stdin = child.stdin.take().context("配置通道未打开。")?;
@@ -253,7 +261,7 @@ pub fn configure(action: ConfigAction, secret: Zeroizing<String>) -> Result<Stri
 }
 
 pub fn setup_cli() -> Result<()> {
-    let status = Command::new(helper(false)?)
+    let status = Command::new(helper(Helper::Bundled)?)
         .arg("setup")
         .status()
         .context("请先安装完整的 Groundrise。")?;

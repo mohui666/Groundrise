@@ -208,7 +208,15 @@ impl Engine {
             }
         }
         let goal = complete.then(|| self.with_history(&request));
-        self.schedule(goal, !complete, Duration::ZERO, false);
+        self.schedule(
+            goal,
+            if complete {
+                super::Intent::Complete
+            } else {
+                super::Intent::Preview
+            },
+            super::Start::Current,
+        );
         Ok(())
     }
 }

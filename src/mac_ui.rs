@@ -98,7 +98,11 @@ fn dispatch(app: &mut App, req: Request) -> Result<Value> {
         Request::Windows => return Ok(serde_json::to_value(platform::windows())?),
         Request::Target { window } => app.set_target(window),
         Request::Settings { value } => app.set_settings(value),
-        Request::Practice { enabled } => app.practice(enabled),
+        Request::Practice { enabled } => app.set_scope(if enabled {
+            groundrise::runtime::app::Scope::Album
+        } else {
+            groundrise::runtime::app::Scope::Desktop
+        }),
         Request::Submit { text } => app.submit(&text)?,
         Request::Mic => app.microphone()?,
         Request::Stop => app.stop(""),
@@ -114,9 +118,9 @@ fn dispatch(app: &mut App, req: Request) -> Result<Value> {
         #[cfg(debug_assertions)]
         Request::PreviewMove { ms, folded } => {
             app.morph.minimized = folded;
-            app.appearance =
-                app.morph
-                    .step(std::time::Duration::from_millis(ms), false, false, false);
+            app.appearance = app
+                .morph
+                .step(std::time::Duration::from_millis(ms), Default::default());
         }
     }
     Ok(

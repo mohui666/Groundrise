@@ -19,7 +19,7 @@ impl Desktop {
             return;
         }
         if !self.app.configured {
-            self.settings(ctx, true);
+            self.show(ctx, super::Page::Preferences);
             return;
         }
         let text = std::mem::take(&mut self.draft);
@@ -29,7 +29,7 @@ impl Desktop {
     }
     fn listen(&mut self, ctx: &Context) {
         if !self.app.configured {
-            self.settings(ctx, true);
+            self.show(ctx, super::Page::Preferences);
             return;
         }
         if !self.app.settings.consent {
@@ -50,7 +50,7 @@ impl Desktop {
     }
     pub fn toggle(&mut self, ctx: &Context) {
         if self.show_preferences {
-            self.settings(ctx, false);
+            self.show(ctx, super::Page::Bar);
             return;
         }
         if self.app.morph.minimized || self.compact() {
@@ -256,10 +256,9 @@ impl Desktop {
                 ui,
                 rect(r.right() - 100., y + 179., 90., 29.),
                 "返回桌面",
-                false,
-                true,
+                Chip::NORMAL,
             ) {
-                self.app.practice(false);
+                self.app.set_scope(groundrise::runtime::app::Scope::Desktop);
             }
             y += 221.;
         }
@@ -295,15 +294,14 @@ impl Desktop {
                 13.,
                 MUTED,
             );
-            if chip(ui, rect(cx - 195., y + 88., 78., 31.), "取消", false, true) {
+            if chip(ui, rect(cx - 195., y + 88., 78., 31.), "取消", Chip::NORMAL) {
                 self.allow_share = false;
             }
             if chip(
                 ui,
                 rect(cx + 83., y + 88., 110., 31.),
                 "开始共享",
-                true,
-                true,
+                Chip::ACCENT,
             ) {
                 let mut next = self.app.settings.clone();
                 next.consent = true;
@@ -326,7 +324,7 @@ impl Desktop {
                     );
                 });
             });
-            if chip(ui, rect(cx + 171., y + 10., 32., 30.), "×", false, true) {
+            if chip(ui, rect(cx + 171., y + 10., 32., 30.), "×", Chip::NORMAL) {
                 self.app.engine.status.message.clear();
             }
         }
@@ -366,7 +364,7 @@ impl Desktop {
             p.circle_filled(cfg, 14., INK);
             gear(&p, cfg);
             if icon_button(ui, "settings", center(cfg, 28., 28.), "设置").clicked() {
-                self.settings(ui.ctx(), true);
+                self.show(ui.ctx(), super::Page::Preferences);
             }
             if !self.app.morph.minimized {
                 let fold = pos2(r.left() - 21., c.y);

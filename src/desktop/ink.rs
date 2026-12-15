@@ -116,7 +116,8 @@ fn render(ctx: &Context, app: &App, view: &View) {
 }
 /// A separate transparent, click-through viewport. It only exists while
 /// there is something to draw and is hidden with its target window.
-pub fn present(ctx: &Context, app: &App, inline: bool) {
+pub fn present(ctx: &Context, desktop: &super::Desktop) {
+    let app = &desktop.app;
     if !app.visible || (app.ink.cards.is_empty() && app.pointer.is_none()) {
         return;
     }
@@ -127,7 +128,7 @@ pub fn present(ctx: &Context, app: &App, inline: bool) {
         ctx.pixels_per_point()
     };
     let view = View { area, scale };
-    if inline {
+    if desktop.inline {
         if app.practice {
             render(ctx, app, &view);
         } else if !app.ink.cards.is_empty() {
@@ -139,7 +140,11 @@ pub fn present(ctx: &Context, app: &App, inline: bool) {
                 &p,
                 center,
                 Align2::CENTER_CENTER,
-                "桌面标注需要开启 X11 合成器",
+                if cfg!(windows) {
+                    "桌面标注需要系统窗口合成"
+                } else {
+                    "桌面标注需要开启 X11 合成器"
+                },
                 12.,
                 W,
             );

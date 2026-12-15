@@ -4,16 +4,17 @@ mod input;
 use super::{
     capture::Capture,
     gateway::{self, ConfigAction, Gateway},
-    microphone::{Microphone, Sound},
+    microphone::{Dictation, Microphone, Sound},
 };
 use crate::{
     core::{
         actions::HANDOFF,
         frame::Album,
         geometry::{Point, Rect},
+        motion::PanelState,
         overlay::{Ink, Stage},
         sight::Observation,
-        speech::{Audio, Phrase},
+        speech::Audio,
         state::{Effect, Engine, Options},
         transport::Kind,
     },
@@ -95,6 +96,12 @@ impl Drop for Work {
     }
 }
 type ConfigResult = (ConfigAction, Result<String>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Desktop,
+    Album,
+}
 
 pub struct App {
     pub engine: Engine,
@@ -255,7 +262,11 @@ impl App {
         settings.preference = settings.preference.chars().take(800).collect();
         let options = Options {
             preference: settings.preference.clone(),
-            fast: settings.fast,
+            pace: if settings.fast {
+                crate::core::protocol::Pace::Fast
+            } else {
+                crate::core::protocol::Pace::Standard
+            },
             local_dictation: settings.local,
         };
         if options != self.engine.options || settings.system != self.settings.system {
@@ -271,7 +282,8 @@ impl App {
             self.practice = false;
         }
     }
-    pub fn practice(&mut self, enabled: bool) {
+    pub fn set_scope(&mut self, scope: Scope) {
+        let enabled = scope == Scope::Album;
         if enabled != self.practice {
             self.stop("");
             self.practice = enabled;
@@ -386,7 +398,11 @@ impl App {
         );
         self.morph.minimized = false;
         self.morph.editing = false;
-        self.mic = Some(Microphone::start(self.settings.local)?);
+        self.mic = Some(Microphone::start(if self.settings.local {
+            Dictation::Local
+        } else {
+            Dictation::Realtime
+        })?);
         self.engine.now = self.start.elapsed();
         self.engine.listen()
     }
@@ -396,9 +412,6 @@ impl App {
     }
     pub fn audio(&mut self, block: Audio) -> Result<()> {
         self.engine.audio(block)
-    }
-    pub fn phrase(&mut self, text: String, complete: bool) -> Result<()> {
-        self.engine.phrase(Phrase { text, complete })
     }
     pub fn tap(&mut self, local: Point) -> Result<()> {
         ensure!(self.practice, "请先进入练习相册。");
@@ -476,7 +489,10 @@ impl App {
                     .map_or_else(platform::foreground, |w| w.pid);
                 self.engine.observe(frame);
             }
-            screen.request(limit, self.engine.requires_frame());
+            screen.set_limit(limit);
+            if self.engine.requires_frame() {
+                screen.refresh();
+            }
             if now.saturating_sub(self.last_stats) >= Duration::from_secs(1) {
                 let frames = screen.received();
                 self.rates = ((frames.saturating_sub(self.total_frames)) as f64
@@ -539,7 +555,7 @@ impl App {
             }
             if restart && self.engine.status.listening && self.settings.local {
                 self.mic = None;
-                self.mic = Some(Microphone::start(true)?);
+                self.mic = Some(Microphone::start(Dictation::Local)?);
             }
         }
         Ok(())
@@ -566,7 +582,7 @@ impl App {
                 }
                 Effect::Preview(Some(step)) => {
                     if let Some(p) = step.start(self.last_area) {
-                        self.place(p, false, self.settings.system && !self.practice);
+                        self.place(p);
                     }
                 }
                 Effect::Preview(None) => {
@@ -642,9 +658,11 @@ impl App {
         }
         self.appearance = self.morph.step(
             self.start.elapsed(),
-            self.engine.active(),
-            self.long || self.engine.active() && self.morph.editing,
-            self.reduced,
+            PanelState {
+                active: self.engine.active(),
+                wide: self.long || self.engine.active() && self.morph.editing,
+                reduced: self.reduced,
+            },
         );
     }
     pub fn ready_for_voice(&self) -> bool {

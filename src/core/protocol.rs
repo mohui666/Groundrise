@@ -37,7 +37,14 @@ impl Platform {
     }
 }
 
-pub fn config(platform: Platform, instructions: &str, fast: bool) -> Value {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Pace {
+    #[default]
+    Standard,
+    Fast,
+}
+
+pub fn config(platform: Platform, instructions: &str, pace: Pace) -> Value {
     let system = PROMPT.replace("Mac ", &format!("{} ", platform.name()));
     let chord = match platform {
         Platform::Mac => "Type literal text, or use a Mac chord like cmd+space, cmd+l, enter.",
@@ -85,7 +92,7 @@ pub fn config(platform: Platform, instructions: &str, fast: bool) -> Value {
     json!({"type":"session.update","session":{
         "type":"realtime","instructions":format!("{system}\nUser preferences: {prefs}"),
         "output_modalities":["text"],"audio":{"input":input},"tools":[mouse,keyboard,guide],"tool_choice":"auto",
-        "reasoning":{"effort":if fast{"minimal"}else{"low"}},"max_output_tokens":1300
+        "reasoning":{"effort":if pace == Pace::Fast{"minimal"}else{"low"}},"max_output_tokens":1300
     }})
 }
 

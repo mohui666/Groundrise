@@ -132,7 +132,7 @@ pub async fn verify(key: &str) -> Result<()> {
             handshake(
                 key,
                 "screen",
-                protocol::config(protocol::Platform::current(), "", false)
+                protocol::config(protocol::Platform::current(), "", protocol::Pace::Standard)
             ),
             handshake(key, "speech", protocol::speech_config())
         )?;
