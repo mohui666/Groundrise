@@ -1,71 +1,92 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1440" height="504" viewBox="0 0 1440 504" role="img" aria-labelledby="title description">
-  <title id="title">Groundrise · Realtime for macOS</title>
-  <desc id="description">A luminous cursor rises through a contour map beside a streaming audio waveform.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="366" viewBox="0 0 1440 366" role="img" aria-labelledby="title desc">
+  <title id="title">Groundrise</title>
+  <desc id="desc">Realtime desktop assistant. A rising sun and three inclined reflections interrupt a sound wave.</desc>
   <defs>
-    <linearGradient id="sky" x2="1" y2=".6"><stop stop-color="#06111f"/><stop offset=".56" stop-color="#101334"/><stop offset="1" stop-color="#072743"/></linearGradient>
-    <radialGradient id="light"><stop stop-color="#5bdffb" stop-opacity=".54"/><stop offset=".38" stop-color="#175ee3" stop-opacity=".4"/><stop offset="1" stop-color="#0d5faa" stop-opacity="0"/></radialGradient>
-    <linearGradient id="line"><stop stop-color="#8376ff" stop-opacity=".1"/><stop offset=".48" stop-color="#a985ff"/><stop offset=".75" stop-color="#65ebff"/><stop offset="1" stop-color="#20aeea" stop-opacity=".36"/></linearGradient>
-    <linearGradient id="tip" x2=".2" y2="1"><stop stop-color="#ffffff"/><stop offset=".65" stop-color="#8ffbff"/><stop offset="1" stop-color="#71a3ff"/></linearGradient>
-    <linearGradient id="pulse"><stop stop-color="#8687f9"/><stop offset=".52" stop-color="#83c4ff"/><stop offset="1" stop-color="#72fce5"/></linearGradient>
-    <pattern id="stars" width="44" height="44" patternUnits="userSpaceOnUse"><circle cx="22" cy="22" r="1" fill="#b7e5ff" opacity=".23"/></pattern>
-    <path id="ridge" d="M-30 409 C212 307 350 461 572 407 S800 312 866 372 S1019 441 1121 353 S1290 206 1436 260 S1645 315 1700 244"/>
-    <clipPath id="panel"><rect width="1440" height="504" rx="30"/></clipPath>
+    <linearGradient id="sky" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#100e19"/><stop offset=".54" stop-color="#1e1b30"/><stop offset="1" stop-color="#1b1625"/>
+    </linearGradient>
+    <radialGradient id="dawn">
+      <stop stop-color="#ed5d43" stop-opacity=".5"/><stop offset=".42" stop-color="#c45448" stop-opacity=".21"/>
+      <stop offset="1" stop-color="#914352" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x1=".3" y1="0" x2=".6" y2="1">
+      <stop stop-color="#fff1b3"/><stop offset=".56" stop-color="#ffb160"/><stop offset="1" stop-color="#ff7842"/>
+    </linearGradient>
+    <linearGradient id="water" gradientUnits="userSpaceOnUse" x1="-103" x2="110"><stop stop-color="#ffab42"/><stop offset="1" stop-color="#ff6d52"/></linearGradient>
+    <linearGradient id="wave" gradientUnits="userSpaceOnUse" x1="746" x2="1440">
+      <stop stop-color="#4d4667" stop-opacity=".1"/><stop offset=".28" stop-color="#ffa37f" stop-opacity=".85"/>
+      <stop offset=".72" stop-color="#ffae83" stop-opacity=".82"/><stop offset="1" stop-color="#915d89" stop-opacity=".05"/>
+    </linearGradient>
+    <clipPath id="bounds"><rect width="1440" height="366" rx="32"/></clipPath>
+    <clipPath id="outside"><path d="M720 0h266v366H720zM1256 0h184v366h-184z"/></clipPath>
   </defs>
-  <g clip-path="url(#panel)">
-  <rect width="1440" height="504" rx="30" fill="url(#sky)"/>
-  <ellipse cx="1080" cy="203" rx="527" ry="390" fill="url(#light)"/>
-  <rect width="1440" height="504" rx="30" fill="url(#stars)"/>
-  <g fill="none" stroke="url(#line)" stroke-width="1.5">
-    <use xlink:href="#ridge" transform="translate(0 0)" opacity="1.00"/>
-    <use xlink:href="#ridge" transform="translate(-6 6)" opacity="0.97"/>
-    <use xlink:href="#ridge" transform="translate(-12 12)" opacity="0.95"/>
-    <use xlink:href="#ridge" transform="translate(-18 18)" opacity="0.92"/>
-    <use xlink:href="#ridge" transform="translate(-24 24)" opacity="0.89"/>
-    <use xlink:href="#ridge" transform="translate(-30 30)" opacity="0.86"/>
-    <use xlink:href="#ridge" transform="translate(-36 36)" opacity="0.84"/>
-    <use xlink:href="#ridge" transform="translate(-42 42)" opacity="0.81"/>
-    <use xlink:href="#ridge" transform="translate(-48 48)" opacity="0.78"/>
-    <use xlink:href="#ridge" transform="translate(-54 54)" opacity="0.76"/>
-    <use xlink:href="#ridge" transform="translate(-60 60)" opacity="0.73"/>
-    <use xlink:href="#ridge" transform="translate(-66 66)" opacity="0.70"/>
-    <use xlink:href="#ridge" transform="translate(-72 72)" opacity="0.68"/>
-    <use xlink:href="#ridge" transform="translate(-78 78)" opacity="0.65"/>
-    <use xlink:href="#ridge" transform="translate(-84 84)" opacity="0.62"/>
-    <use xlink:href="#ridge" transform="translate(-90 90)" opacity="0.59"/>
-    <use xlink:href="#ridge" transform="translate(-96 96)" opacity="0.57"/>
-    <use xlink:href="#ridge" transform="translate(-102 102)" opacity="0.54"/>
-    <use xlink:href="#ridge" transform="translate(-108 108)" opacity="0.51"/>
-    <use xlink:href="#ridge" transform="translate(-114 114)" opacity="0.49"/>
-    <use xlink:href="#ridge" transform="translate(-120 120)" opacity="0.46"/>
-    <use xlink:href="#ridge" transform="translate(-126 126)" opacity="0.43"/>
-    <use xlink:href="#ridge" transform="translate(-132 132)" opacity="0.41"/>
-    <use xlink:href="#ridge" transform="translate(-138 138)" opacity="0.38"/>
-    <use xlink:href="#ridge" transform="translate(-144 144)" opacity="0.35"/>
-    <use xlink:href="#ridge" transform="translate(-150 150)" opacity="0.32"/>
-    <use xlink:href="#ridge" transform="translate(-156 156)" opacity="0.30"/>
-    <use xlink:href="#ridge" transform="translate(-162 162)" opacity="0.27"/>
-    <use xlink:href="#ridge" transform="translate(-168 168)" opacity="0.24"/>
-    <use xlink:href="#ridge" transform="translate(-174 174)" opacity="0.22"/>
-    <use xlink:href="#ridge" transform="translate(-180 180)" opacity="0.19"/>
-  </g>
-  <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
-    <circle cx="98" cy="90" r="7" fill="#67fddc"/>
-    <text x="122" y="97" font-family="Menlo, monospace" font-size="21" letter-spacing="3.5" fill="#95dfed">REALTIME / macOS</text>
-    <text x="80" y="231" font-size="119" letter-spacing="-6" font-weight="700" fill="#f7fbff">Groundrise</text>
-    <text x="90" y="297" fill="#d4e2fe" font-size="37" letter-spacing="-.7">Talk to your screen. Watch it move.</text>
-    <path transform="translate(94 369)" d="M0 -5v10M6 -3v6M12 -5v10M18 -3.5v7M24 -4.5v9M30 -4v8M36 -4.5v9M42 -6v12M48 -4.5v9M54 -9.5v19M60 -5.5v11M66 -14v28M72 -10v20M78 -16v32M84 -17.5v35M90 -13.5v27M96 -23.5v47M102 -10v20M108 -21.5v43M114 -8.5v17M120 -15v30M126 -9.5v19M132 -10v20M138 -12v24M144 -8v16M150 -16.5v33M156 -8v16M162 -19v38M168 -9.5v19M174 -14.5v29M180 -11v22M186 -8.5v17M192 -10.5v21M198 -5v10M204 -10v20M210 -5v10M216 -10.5v21M222 -7.5v15M228 -11v22M234 -13.5v27M240 -10.5v21M246 -21.5v43M252 -10v20M258 -27.5v55M264 -13v26M270 -27v54M276 -20v40M282 -21v42M288 -27v54M294 -14v28M300 -28.5v57M306 -10.5v21M312 -23v46M318 -11v22M324 -15v30M330 -11.5v23M336 -8v16M342 -10.5v21M348 -5v10M354 -8.5v17M360 -4v8M366 -6.5v13M372 -4v8M378 -4.5v9M384 -4.5v9M390 -3.5v7" fill="none" stroke="url(#pulse)" stroke-width="3.6" stroke-linecap="round"/>
-    <g transform="translate(1084 204)">
-      <g stroke="#81ebff" fill="none">
-        <circle r="201" opacity=".2"/><circle r="166" stroke-dasharray="1 9" stroke-width="4" opacity=".5"/>
-        <circle r="130" opacity=".38"/><circle r="107" stroke-width="1.8" fill="#5fbbff" fill-opacity=".12" opacity=".65"/>
-        <path d="M-229 0h55 M174 0h55 M0 -180v-19 M0 180v45" opacity=".6"/>
-        <path d="M-145 85A168 168 0 0 1 4 -168 M163 -34A166 166 0 0 1 119 117" stroke-width="3"/>
-      </g>
-      <circle cx="119" cy="117" r="5" fill="#fff"/>
-      <circle cx="-145" cy="85" r="6" fill="#73ffe5"/>
-      <path d="M-58 39 L42 -71 Q49 -79 49 -68 L35 74 Q34 81 28 75 L-4 30 L-54 46 Q-65 49 -58 39" fill="url(#tip)" stroke="white" stroke-width="2"/>
-      <path d="M-4 30L46 -71L35 74Q34 81 28 75Z" fill="#448cff"/>
+  <g clip-path="url(#bounds)">
+    <rect width="1440" height="366" fill="url(#sky)"/>
+    <ellipse cx="1122" cy="178" rx="466" ry="336" fill="url(#dawn)"/>
+    <g clip-path="url(#outside)" fill="none" stroke="url(#wave)" stroke-width="4" stroke-linecap="round">
+    <path d="M765.0 226.0v3.8"/>
+    <path d="M779.5 222.3v7.5"/>
+    <path d="M794.0 219.3v9.5"/>
+    <path d="M808.5 214.7v14.8"/>
+    <path d="M823.0 203.1v34.2"/>
+    <path d="M837.5 206.1v24.4"/>
+    <path d="M852.0 200.5v31.7"/>
+    <path d="M866.5 186.3v56.4"/>
+    <path d="M881.0 194.5v36.0"/>
+    <path d="M895.5 186.4v48.4"/>
+    <path d="M910.0 168.6v80.2"/>
+    <path d="M924.5 183.6v46.3"/>
+    <path d="M939.0 172.4v64.8"/>
+    <path d="M953.5 154.6v96.6"/>
+    <path d="M968.0 176.3v49.3"/>
+    <path d="M982.5 160.7v76.6"/>
+    <path d="M997.0 149.1v96.1"/>
+    <path d="M1011.5 175.5v39.2"/>
+    <path d="M1026.0 152.8v80.9"/>
+    <path d="M1040.5 153.9v74.8"/>
+    <path d="M1055.0 165.9v46.9"/>
+    <path d="M1069.5 148.6v77.7"/>
+    <path d="M1084.0 166.2v38.7"/>
+    <path d="M1098.5 144.3v78.5"/>
+    <path d="M1113.0 147.1v69.1"/>
+    <path d="M1127.5 149.6v60.3"/>
+    <path d="M1142.0 127.2v101.2"/>
+    <path d="M1156.5 146.9v57.9"/>
+    <path d="M1171.0 133.9v80.1"/>
+    <path d="M1185.5 118.7v106.6"/>
+    <path d="M1200.0 147.1v45.9"/>
+    <path d="M1214.5 128.0v80.4"/>
+    <path d="M1229.0 119.2v94.1"/>
+    <path d="M1243.5 147.3v34.1"/>
+    <path d="M1258.0 129.4v66.0"/>
+    <path d="M1272.5 125.2v70.6"/>
+    <path d="M1287.0 146.9v23.3"/>
+    <path d="M1301.5 133.6v46.0"/>
+    <path d="M1316.0 132.0v45.4"/>
+    <path d="M1330.5 145.4v14.6"/>
+    <path d="M1345.0 136.8v28.0"/>
+    <path d="M1359.5 136.2v25.4"/>
+    <path d="M1374.0 142.6v8.7"/>
+    <path d="M1388.5 137.2v15.7"/>
+    <path d="M1403.0 136.6v12.9"/>
+    <path d="M1417.5 138.2v6.0"/>
+    <path d="M1432.0 135.5v7.6"/>
+    <path d="M1446.5 134.7v5.3"/>
+    <path d="M1461.0 133.3v4.2"/>
     </g>
-  </g>
+    <g transform="translate(1121 177) rotate(-7.57)">
+      <path d="M-91 -1a91 91 0 0 1 182 0Z" fill="url(#sun)"/>
+      <g stroke-width="23" stroke-linecap="round">
+        <path d="M-103 24H110" stroke="url(#water)"/>
+        <path d="M-70 60H62" stroke="#ff7551"/>
+        <path d="M-45 96H11" stroke="#ff525c"/>
+      </g>
+    </g>
+    <g fill="#fffaf4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif">
+      <text x="79" y="202" font-size="112" font-weight="700" letter-spacing="-5">Groundrise</text>
+      <text x="87" y="270" font-size="33" fill="#dad4e1" letter-spacing="-.5">Talk to your screen. Watch it move.</text>
+    </g>
+    <circle cx="94" cy="78" r="7.5" fill="#ff8954"/>
+    <text x="117" y="85" fill="#ffd7bd" font-size="20" font-weight="600" font-family="ui-monospace, 'SFMono-Regular', Consolas, monospace" letter-spacing="3">REALTIME DESKTOP ASSISTANT</text>
   </g>
 </svg>

@@ -2,183 +2,219 @@
   <img src="Docs/groundrise.svg" width="100%" alt="Groundrise — Talk to your screen. Watch it move.">
 </p>
 
-<h1 align="center">Groundrise</h1>
-
-<p align="center"><strong>话还没说完，箭头已经指到了。</strong><br>
-一个听得懂中文、看得见屏幕、能在 Mac 上动手的实时助手。</p>
+<h1 align="center">话还没说完，箭头已经到了。</h1>
 
 <p align="center">
-  <a href="#上手">安装</a>　·　
-  <a href="#现场">实测时间线</a>　·　
-  <a href="#控制">操作方式</a>　·　
-  <a href="#原理">工作原理</a>　·　
-  <a href="#验证">复现实验</a>　·　
-  <a href="#隐私">隐私</a>
+  用中文告诉它你要做什么。它看着你共享的窗口，能在按钮旁边解释，也能直接点下去。<br>
+  A voice-driven desktop assistant in Rust. Speak, point, act.
 </p>
 
-<p align="center"><code>macOS 15+</code>　<code>Apple Silicon</code>　<code>Swift + AppKit</code>　<code>OpenAI Realtime</code></p>
+<p align="center">
+  <a href="https://github.com/mohui666/Groundrise/releases/latest"><strong>下载 Groundrise</strong></a>　·　
+  <a href="#第一次使用">第一次使用</a>　·　
+  <a href="#现场">实测记录</a>　·　
+  <a href="#工作原理">工作原理</a>　·　
+  <a href="#开发">从源码构建</a>
+</p>
 
----
+<p align="center"><code>Rust</code>　<code>macOS</code>　<code>Windows</code>　<code>Linux · X11</code>　<code>OpenAI Realtime</code></p>
 
-> **你**　“帮我找一下收藏在哪儿，先别点。顺便告诉我下一张怎么切。”
+<p align="center">
+  <img src="Docs/motion.gif" width="790" alt="点一下日出，输入框收成一枚图标。再点展开，动画中途可以反向。">
+</p>
+
+> **你**　“下一张和收藏在哪？指给我看，先别点。”
 >
-> **Groundrise**　在两个按钮旁边放上编号和说明，箭头指向控件，按钮仍然可以点。
+> **Groundrise**　两条带编号的箭头落在按钮边缘，旁边各有一句说明。
 >
-> **你**　“点第二个。”
->
-> **Groundrise**　核对刚才的位置，执行点击，再看一眼新画面。
+> **你**　“点第一个。”
 
-在练习相册里试试这段对话。想看懂界面时，让它指给你看。想交给它做时，直接说下一步。中途改口、接手鼠标，或者连按两次 <kbd>Esc</kbd> 都可以。
+<p align="center"><img src="Docs/guide.png" width="820" alt="Groundrise 在内置相册中为下一张和收藏标出两处位置，说明卡片留在控件旁边。"></p>
 
-## 现场
+**从一句话到一次点击，中间不用切应用。** 想自己操作，直接穿过标注点原来的按钮。想交给助手，接着说“就这里”。切到别的窗口时，绑定窗口的标注会跟着隐去。打开应用、找项目、读 PR，全由模型根据眼前的界面决定下一步。
 
-**11.93 秒的中文语音，37 次增量转写。第一组标注出现在第 5.20 秒。**
+## 第一次使用
 
-![语音活动开始后 5.20 秒出现第一组标注，此时合成音频仍在输入，13.19 秒收到最终转写](Docs/trace.svg)
+从 [Releases](https://github.com/mohui666/Groundrise/releases/latest) 选择对应的包。所有安装包都不带 API Key。
 
-这段波形来自一次真实的 Realtime 调用。我们把合成的普通话按原速送入练习相册，要求助手指出按钮并解释用途。屏幕上出现了两处标注，收藏状态没有改变。图中以首次语音活动为零点，竖线标出转写增量，重叠的事件共享同一位置。
-
-| 另一轮练习相册实测 | 起止事件 | 单次记录 |
-| --- | --- | ---: |
-| 指出两个位置 | 服务端创建响应 → 本机完成标注 | **1.41 s** |
-| 切换照片 | 服务端创建响应 → 本机执行点击 | **1.03 s** |
-| 生成文字期间更换照片 | 创建响应 → 新帧回执 → 响应结束 | 8.40 → 8.46 → 9.00 s |
-| 中途改口 | 取消旧响应 → 新请求得到回答 | 已通过 |
-
-这些是开发期间两次不同运行的记录。标注和点击的计时不含建连、说话及此前画面上传的时间。回执说明服务端收到了新帧，无法据此判断正在生成的回答是否用了它。网络、界面复杂度和模型负载都会影响下一次体验。
-
-## 上手
-
-需要 Apple Silicon Mac、macOS 15 或更新版本、带 macOS SDK 的 Swift 工具链，以及能访问 Realtime 的 OpenAI API Key。应用只依赖系统框架。
-
-```bash
-git clone https://github.com/mohui666/Groundrise.git
-cd Groundrise
-Scripts/build.sh
-Scripts/install.sh
-export PATH="$HOME/.local/bin:$PATH"
-groundrise setup
-groundrise practice
-```
-
-密钥在终端里隐藏输入，保存在 macOS 登录钥匙串。先在练习相册里输入「用箭头指向收藏，暂时别点」。看到标注后，再试「现在点一下」。相册使用合成画面，不需要读取你的真实桌面，模型调用照常计费。
-
-| 命令 | 用途 |
-| --- | --- |
-| `groundrise open` | 打开桌面浮窗 |
-| `groundrise practice` | 进入内置练习相册 |
-| `groundrise status` | 查看连接配置 |
-| `groundrise test` | 连接 Realtime 和实时听写，测试时不共享画面和语音 |
-| `groundrise connect` | 手动连接现有钥匙串配置 |
-| `groundrise logout` | 从钥匙串移除配置 |
-
-默认安装在 `~/Applications/Groundrise.app`，命令入口在 `~/.local/bin/groundrise`。如果新终端找不到命令，可以直接用绝对路径，或把 `~/.local/bin` 加入 `PATH`。
-
-## 控制
-
-| 你想做什么 | 在 Mac 上怎么做 |
-| --- | --- |
-| 唤起或收起 | <kbd>Control</kbd> + <kbd>Space</kbd>，冲突时可在设置里更换 |
-| 切换语音和打字 | 点麦克风，或在浮窗中按 <kbd>⌘</kbd> + <kbd>D</kbd> |
-| 打开设置 | <kbd>⌘</kbd> + <kbd>,</kbd>，或从 Dock 右键菜单进入 |
-| 只共享一个窗口 | 在设置里选「共享范围」，保持目标窗口打开 |
-| 切换鼠标 | 在设置里选择「独立指针」或「前台系统鼠标」 |
-| 看更新速度 | 打开「显示屏幕更新与模型接收帧数」 |
-| 立刻停止 | 点停止，或连按两次 <kbd>Esc</kbd> |
-
-**默认使用独立指针。** Groundrise 优先用 macOS 辅助功能定位控件，再向指定进程派发输入。它自己画指针，不移动你的系统光标。窗口模式下，你可以去另一个应用继续工作。部分应用会自己要求前台焦点。目标窗口移走、最小化、关闭或无法核对焦点时，当前步骤可能暂停。
-
-**需要时直接点击。** 切换到「前台系统鼠标」后，指针会实际移动，落点会有蓝色光圈。请保持目标窗口在前台。下次启动恢复独立指针。
-
-**标注留在旁边。** 一次可以请求多处箭头、圆圈、框选和文字提示。布局会避开目标和其他提示卡，图层允许点击穿透。共享单个窗口时，标注限制在窗口范围内，切到别的应用时自动隐藏。旧位置失效时，助手会重新核对画面。
-
-**让结果说话。** 浮窗显示当前操作和简短结果。语音转写供模型使用，不逐字铺在桌面上。当前版本以文字、指针和操作反馈为主，尚未实现连续语音播报。
-
-## 原理
-
-模型负责理解整句话。客户端只提供三件工具，打开应用、搜索、导航都由模型通过界面完成。
-
-| 接口 | 能力 | 实现 |
+| 设备 | 启动方式 | 验证范围 |
 | --- | --- | --- |
-| `mouse` | 指向、单击、双击、右击、拖动、四向滚动 | [辅助功能](Sources/Accessibility.swift) · [定向事件](Sources/Input.swift) |
-| `keyboard` | 输入 Unicode 文字和 Mac 快捷键 | [输入路由](Sources/Input.swift) |
-| `screen_guide` | 一次标记 1–6 处位置，或清除标注 | [工具定义](Sources/Guide.swift) · [绘制](Sources/Canvas.swift) |
+| [**macOS 15+**](https://github.com/mohui666/Groundrise/releases/download/v0.4.0/Groundrise-v0.4.0-macOS-universal.zip) · Apple Silicon / Intel | 解压后双击 `安装Groundrise.command`，也可以单独使用 `Groundrise.app` | Apple Silicon 实机。Intel 切片在 Rosetta 下启动 |
+| [**Windows x64**](https://github.com/mohui666/Groundrise/releases/download/v0.4.0/Groundrise-v0.4.0-Windows-x64.zip) | 解压整个目录，双击 `groundrise.exe`。把 `groundrise-link.exe` 留在旁边 | 预览版。通过 Wine 窗口、截图和输入测试，原生 Windows 待验证 |
+| Linux [**ARM64**](https://github.com/mohui666/Groundrise/releases/download/v0.4.0/Groundrise-v0.4.0-Linux-arm64.tar.gz) / [**x86_64**](https://github.com/mohui666/Groundrise/releases/download/v0.4.0/Groundrise-v0.4.0-Linux-x86_64.tar.gz) | 解压后运行 `./groundrise`，同目录保留 `groundrise-link` | 预览版。Ubuntu 24.04，桌面控制使用 X11。Wayland 可试用相册 |
 
-```mermaid
-flowchart LR
-    Mic["中文语音"] --> ASR["流式转写"]
-    ASR --> RT["Realtime"]
-    Text["文字指令"] --> RT
-    Capture["ScreenCaptureKit"] --> Delta["变化检测与 JPEG 编码"]
-    Delta --> RT
-    RT --> Tools["鼠标 · 键盘 · 标注"]
-    Tools --> Mac["Mac 窗口"]
-    Mac --> Capture
-    RT --> UI["浮窗里的简短回答"]
-```
+Mac 下载包使用本地签名，未经 Apple 公证。设置中的权限页可以检查屏幕录制、辅助功能和麦克风。安装脚本会把应用放进 `~/Applications`，保留上一版和已配对的连接组件。升级后系统可能要求重新授权。
 
-**说话时就能开始。** 麦克风和屏幕各走自己的数据流。转写还在增长时，模型可以提前指向、标注或滚动。点击、拖放和输入等动作等完整指令到达后再执行。新指令会取消旧响应，过期的工具调用会被丢弃。
-
-**屏幕持续采集，画面按需上行。** 本地采集上限为 60 Hz。客户端过滤相似画面，以服务端回执调整 JPEG 尺寸和发送间隔。网络积压时优先保留新画面。模型收到的是一串变化帧，实际上传频率低于本地采集频率。
+1. **打开设置 → 连接**。粘贴自己的 OpenAI API Key，点「验证并保存」。连接测试只建立两个会话，不发送画面或录音。
+2. **打开练习相册**。输入上面的第一句话。相册只共享内置图片，模型调用正常计费。
+3. **试一次语音**。点麦克风，说“请指一下收藏在哪里，先别点”。想继续就说“现在点它”。
+4. **回到桌面**。在「操作」里选一个窗口，或共享整个主显示器。第一次建议选一个没有敏感内容的窗口。
 
 <details>
-<summary><strong>展开技术参数</strong>　模型、音频、画面与响应策略</summary>
+<summary><strong>查看 Mac 设置窗口</strong></summary>
 
-| 模块 | 当前实现 |
-| --- | --- |
-| 推理 | `gpt-realtime-2.1`，WebSocket，文字与流式工具参数 |
-| 实时语音 | `gpt-live-transcribe` 增量转写，支持直接音频输入路径 |
-| 音频格式 | 24 kHz，单声道，16-bit PCM |
-| 本机采集 | ScreenCaptureKit，最高 60 Hz，队列深度 4，隐藏系统光标 |
-| 画面上行 | 自适应 JPEG，初始长边上限 960 px，动态范围 544–1152 px，快速模式上限 832 px |
-| 发送节奏 | 常规变化帧间隔 0.38–1.60 s，动作后可单独同步新画面 |
-| 开销控制 | 可切换 `low` / `minimal`，最多保留 5 个已确认的图像项 |
-| 定位 | 归一化坐标 0–1000，Vision 本地识别，辅助功能校验，执行前复核 |
-| 生命周期 | 新任务打断旧响应，空闲连接按策略释放 |
+<p align="center"><img src="Docs/settings.png" width="512" alt="设置里的连接页，可测试、验证保存、移除 API Key 或直接进入练习相册。"></p>
 
-追踪实现可从 [语音管线](Sources/Audio.swift)、[采集](Sources/Vision.swift)、[协议](Sources/Stream.swift) 和 [控制循环](Sources/Control.swift) 开始。
+Windows 和 Linux 的设置入口位于浮窗右侧的齿轮。Linux 需要系统密钥环和 `libsecret-tools`。桌面标注需要支持透明窗口的合成器，练习相册提供窗口内标注。
 
 </details>
 
-## 验证
+## 控制
 
-```bash
-Scripts/offline.sh
-Scripts/test.sh
-```
+| 动作 | 怎么做 |
+| --- | --- |
+| 展开、收起 | 点日出图标，或按 <kbd>Ctrl</kbd> + <kbd>Space</kbd>。Mac 可以在设置里改快捷键 |
+| 移动浮窗 | 拖动日出图标，松手后贴到顶部的左侧、中间或右侧 |
+| 说话、改口 | 点麦克风，Mac 浮窗也支持 <kbd>⌘</kbd> + <kbd>D</kbd>。语音转写留给模型，浮窗只显示动作摘要与结果 |
+| 打开设置 | 点齿轮。Mac 还可以按 <kbd>⌘</kbd> + <kbd>,</kbd> 或使用 Dock 菜单 |
+| 标记屏幕 | 说“给这两处画箭头”“圈一下搜索框”或“清掉标注” |
+| 立刻停止 | 点停止按钮，或连按两次 <kbd>Esc</kbd>。已经完成的点击不会撤销 |
 
-第一条只跑离线测试。第二条会编译应用，在练习相册里检查标注、控件定位、工具调用、打断与停止。
+**默认使用独立指针。** 它把动作发给选中的窗口，尽量让你的鼠标留在手边。部分浏览器、游戏、管理员窗口或自绘控件需要前台焦点。此时可以手动选「系统鼠标」，让它移动真实指针。下次启动恢复独立指针。
+
+**输入框会收起来，操作状态留在旁边。** 手动收起会停止当前会话。动画用同一个弹簧计算位置与速度，中途再点就从当前位置返回。Mac 跟随系统的减少动态效果设置。
+
+## 现场
+
+**11.93 秒的普通话还剩 8.42 秒，第一组箭头就出现了。** 在这次 Mac 安装版测试中，Groundrise 收到了 37 次转写增量，最后留下两处标注，照片没有被收藏。
+
+| 测试 | 实际看到了什么 |
+| --- | --- |
+| 实时中文语音 | 从首块音频到首次标注，v0.4.0 安装版用时 3.505 秒，另一次候选版测试为 4.309 秒 |
+| 先标注再点击 | 两处说明都避开了目标，随后切到第 2 张。模型侧累计确认 3 帧，重连 0 次 |
+| Mac 后台窗口 | 在非前台 AppKit 窗口中输入中文、全选替换、单击、双击、右键、滚动和拖动。8 组操作后系统光标位置相同 |
+| Windows 兼容层 | 在 Wine 的 Win32 窗口中读到黑白分区，验证文字、按键、左右键、滚轮和拖动回执 |
+| Linux X11 | 在独立 Xvfb 桌面验证定向输入、真实指针模式、窗口捕获与标注点击穿透 |
+
+这些是单次实测，网络、页面和模型负载都会改变实际延迟。相册测试用合成语音和内置图片，提前建立连接，沿用升级前已配对的 Mac 连接组件。全新安装包仅含 Rust 连接组件。上面的动图和截图由 macOS 界面渲染器生成。
+
+**想看它真的操作浏览器？** [观看 43 秒连续录屏](https://github.com/mohui666/Groundrise/releases/download/v0.3.0/Groundrise-Demo.mp4) · 在 GitHub Trending 找到榜首项目，打开一条未合并的 PR，再把摘要标在标题旁。这段视频录于 v0.3.0，保留了当时的界面。
 
 <details>
-<summary><strong>真实窗口和在线测试</strong></summary>
+<summary>展开上一版的语音时间线</summary>
 
-```bash
-Scripts/validate-local.sh --desktop --show-guides
+![v0.3 的一次独立测量，从首次语音活动到第一组标注为 5.20 秒](Docs/trace.svg)
+
+这张图从首次语音活动开始计时，和上面的新记录采用不同起点。
+
+</details>
+
+## 工作原理
+
+```text
+ Voice ── 24 kHz PCM ── Live transcription ─┐
+ Text  ─────────────────────────────────────┤
+                                            ▼
+ Scene ── Latest frame + OCR ──────── OpenAI Realtime
+   ▲                                        │
+   └──── Observe ◀── Mouse · Keys · Guide ──┘
+```
+
+| 提供给模型的工具 | 能做什么 |
+| --- | --- |
+| `mouse` | 移动、单击、双击、右键、拖动、滚动 |
+| `keyboard` | 输入文字、按键、组合键 |
+| `screen_guide` | 箭头、圈选、框选、编号说明、文字提示和清除 |
+
+模型看不到启动程序、执行脚本、读文件或访问浏览器内部数据的专用工具。它可以通过屏幕和键鼠操作已打开的应用。客户端对声音和图像分别做流量控制。
+
+- **声音**　`gpt-live-transcribe` 接收连续音频。部分话语可以先触发定位、移动和标注，点击、输入等动作等完整意图确认后执行。Mac 也能用本机听写。当前反馈以指针、文字和动作呈现，尚无连续语音播报。
+- **画面**　Mac 通过 ScreenCaptureKit 请求最高每秒 60 帧的本机采集。处理线程保留最新画面，按变化和网络回执调整 JPEG 尺寸与发送时机。模型收到的是连续更新的图片，实际上传频率通常低得多。
+- **响应**　`gpt-realtime-2.1` 在 WebSocket 上逐步返回文字和工具参数。旧请求取消后，迟到的结果无法重新执行原动作。画面回执过慢时会降低分辨率、刷新或重连。
+- **标注**　文字定位和模型坐标共同决定落点。布局会为目标、相邻控件和已有卡片留空间。窗口只移动时转换坐标，缩放改变布局时再观察。
+
+## 隐私
+
+密钥由本机连接组件写入 macOS 钥匙串、Windows 凭据管理器或 Linux Secret Service。普通偏好与密钥分开存储。更新密钥时先验证，验证通过才替换。
+
+桌面模式会把所选范围的画面、识别出的文字和指令发给 OpenAI。实时语音会发送麦克风音频，本机听写模式发送识别文本。应用无法识别所有敏感内容，输密码、验证码或处理私人资料前请先停止共享。模型可能点错，重要操作留意实际界面。
+
+## 开发
+
+使用 Rust 2024、Rust 1.88 或更高版本和仓库内的 `Cargo.lock`。Mac 使用 Xcode 的 SwiftUI / AppKit 工具链构建前端。Windows 与 Linux 使用 Rust 和 egui。会话、凭据、采集、语音、操作与布局都在 Rust 里。
+
+```sh
+git clone https://github.com/mohui666/Groundrise.git
+cd Groundrise
+cargo test --locked
+```
+
+<details>
+<summary><strong>macOS</strong></summary>
+
+```sh
+Scripts/build.sh
+Scripts/install.sh
+~/.local/bin/groundrise settings
+~/.local/bin/groundrise practice
+```
+
+要同时打包两种架构，先安装 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 两个 Rust target，再用 `UNIVERSAL=1 Scripts/build.sh`。本地升级可用 `KEEP_PAIRED=0 Scripts/install.sh` 跳过旧连接组件。安装包始终只包含当前版本的 Rust 程序。
+
+```sh
+Scripts/test.sh
+Scripts/validate-local.sh --ui
+Scripts/validate-local.sh --desktop
 Scripts/validate-local.sh --realtime
 Scripts/validate-local.sh --voice /path/to/guide.wav
 ```
 
-- `--desktop` 创建独立的 AppKit 测试窗口，检验定向输入、拖动、滚动、标注穿透和系统光标位移。测试期间请让窗口保持在前台。
-- `--realtime` 向 OpenAI 发送合成相册画面，检查标注、点击后观察、响应期间收帧和取消。
-- `--voice` 按原速发送一段 30 秒以内的单声道 WAV。内容应要求模型在练习相册里指出收藏按钮、解释用途并避免点击。测试会打印事件时间和是否提前动作。请使用合成音频。
-
-在线测试需要配置 Key，会产生 API 用量。测试源码见 [Checks](Sources/Check.swift) 和 [Validation](Tests/Validation.swift)。
+`--ui` 用原生视图实际点击并导出动画帧。`--desktop` 打开专用测试窗口，独立测试进程需要辅助功能和屏幕录制授权。最后两条会实际调用 API，使用已安装的应用。语音样本需为 24 kHz 单声道、16 位 PCM WAV，内容应要求给相册按钮画箭头并保持未收藏状态。
 
 </details>
 
-## 隐私
+<details>
+<summary><strong>Windows x64</strong></summary>
 
-- 桌面模式需要屏幕录制权限。操作其他应用还需要辅助功能权限。语音模式需要麦克风，本机听写另需语音识别权限。
-- 实时语音会发送音频。选择本机听写后，语音在 Mac 上转换为文字。两种模式下，指令、必要的会话上下文、偏好、共享画面和从中识别出的可见文字坐标均会传到 OpenAI。
-- 选择单个窗口可以缩小共享范围。该窗口中的通知、标签栏、网页和账号信息仍可能出现在画面中。请在接触敏感内容前停止共享。
-- 客户端默认直接执行。识别到密码框或验证码输入时会交给你处理。自绘控件可能无法识别，重要操作请留意实际画面。停止只能阻止后续动作。
-- 原生应用采用本地签名，重签、移动或更新权限组件后，macOS 可能要求重新授权。
+使用稳定版 Rust MSVC、Visual Studio C++ 生成工具和 Windows SDK。先在开发者终端中构建。
+
+```powershell
+cargo build --release --locked --bins
+.\target\release\groundrise.exe settings
+cargo test --locked --test windows -- win32_desktop --ignored --nocapture
+```
+
+最后一条命令创建一次性窗口并向它发送测试输入。运行界面需要支持 OpenGL 的显示驱动。OCR 使用 Windows 已安装的识别语言。
+
+</details>
+
+<details>
+<summary><strong>Ubuntu 24.04 / X11</strong></summary>
+
+```sh
+sudo apt-get install build-essential pkg-config cmake libasound2-dev libgl1 libegl1 libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 libxtst6 libsecret-tools tesseract-ocr tesseract-ocr-chi-sim
+cargo build --locked --release --bins
+./target/release/groundrise settings
+```
+
+密钥环需要已解锁的 Secret Service。Tesseract 提供可选的文字定位。部分程序会忽略定向事件，中文输入取决于应用和输入法支持。用独立虚拟桌面验证键鼠时，安装 `xvfb` 和 `xauth` 后运行下面的命令。
+
+```sh
+xvfb-run -a -s '-screen 0 1280x800x24 +extension Composite' sh -c 'GROUNDRISE_TEST_DISPLAY="$DISPLAY" cargo test --locked --test desktop -- --ignored --nocapture'
+```
+
+</details>
+
+<details>
+<summary><strong>命令行与项目结构</strong></summary>
+
+| 命令 | 用途 |
+| --- | --- |
+| `groundrise open` / `settings` / `practice` | 启动浮窗、设置或相册 |
+| `groundrise status` / `test` | 检查配置、实测两个连接 |
+| `groundrise setup` | 在终端隐藏输入密钥 |
+| `groundrise connect` / `logout` | 手动连接或移除现有凭据 |
+
+- [src/core](src/core)　流式会话、语音、画面、标注和动画
+- [src/runtime](src/runtime)　任务调度、采集线程与设备生命周期
+- [src/link](src/link)　系统密钥存储和 Realtime 连接
+- [src/platform](src/platform)　macOS、Windows 和 Linux 适配
+- [ui/macos](ui/macos) · [src/desktop](src/desktop)　两个前端
+- [examples/identity.rs](examples/identity.rs)　日出图标生成器。在 Mac 运行 `Scripts/icons.sh` 可重新生成图标和动画分层
+- [tests](tests)　流式协议、窗口输入、旧版布局和多种显示缩放下的回归测试
+
+</details>
 
 ---
 
-<p align="center">
-  <strong>Groundrise</strong> · 独立开发的 macOS 实验项目<br>
-  灵感来自 <a href="https://openai.com/index/meet-skydive/">OpenAI Skydive</a>　·　
-  <a href="https://github.com/mohui666/Groundrise/issues">报告问题</a>　·　
-  <a href="Sources">阅读源码</a>
-</p>
+Groundrise 是独立社区项目，与 OpenAI 无隶属关系。Windows、Linux 的中文后备字体取自 [Noto Sans CJK SC](assets/fonts/NOTICE.md)，随附 [SIL OFL 1.1](assets/fonts/OFL.txt)。
