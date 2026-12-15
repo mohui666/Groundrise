@@ -2,7 +2,7 @@
 dist/
 .DS_Store
 *.xcuserstate
-runtime/
+/runtime/
 
 # Secrets and local diagnostics
 .env
@@ -14,3 +14,8 @@ runtime/
 *.aiff
 *.wav
 *.xcarchive/
+
+# Rust build and local profiling
+/target/
+/.ohmyrust/
+*.profraw

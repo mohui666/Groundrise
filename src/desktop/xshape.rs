@@ -1,0 +1,142 @@
+//! Match the visible surface on X11 desktops without alpha compositing.
+//! Only the Groundrise window gets a shape. Wayland uses the inline UI.
+use super::Desktop;
+use eframe::egui::*;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use x11rb::{
+    connection::Connection,
+    protocol::{
+        shape::{self, SK, SO},
+        xproto::{ClipOrdering, Rectangle},
+    },
+    rust_connection::RustConnection,
+};
+
+pub struct Mask {
+    conn: RustConnection,
+    id: u32,
+    applied: Vec<Rectangle>,
+}
+
+impl Mask {
+    pub fn for_window(cc: &eframe::CreationContext<'_>) -> Option<Self> {
+        let id = match cc.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok()?,
+            RawWindowHandle::Xcb(h) => h.window.get(),
+            _ => return None,
+        };
+        let (conn, _) = x11rb::connect(None).ok()?;
+        shape::query_version(&conn).ok()?.reply().ok()?;
+        Some(Self {
+            conn,
+            id,
+            applied: Vec::new(),
+        })
+    }
+
+    fn apply(&mut self, rows: Vec<Rectangle>) -> anyhow::Result<()> {
+        let rect = |r: &Rectangle| (r.x, r.y, r.width, r.height);
+        if self.applied.iter().map(rect).eq(rows.iter().map(rect)) {
+            return Ok(());
+        }
+        if rows.is_empty() {
+            shape::mask(
+                &self.conn,
+                SO::SET,
+                SK::BOUNDING,
+                self.id,
+                0,
+                0,
+                x11rb::NONE,
+            )?
+            .ignore_error();
+        } else {
+            shape::rectangles(
+                &self.conn,
+                SO::SET,
+                SK::BOUNDING,
+                ClipOrdering::UNSORTED,
+                self.id,
+                0,
+                0,
+                &rows,
+            )?
+            .ignore_error();
+        }
+        self.conn.flush()?;
+        self.applied = rows;
+        Ok(())
+    }
+}
+
+fn rounded(rows: &mut Vec<Rectangle>, rect: Rect, radius: f32, scale: f32) {
+    let [l, t, r, b] =
+        [rect.left(), rect.top(), rect.right(), rect.bottom()].map(|v| (v * scale).round() as i16);
+    let d = (radius * scale)
+        .min((r - l) as f32 * 0.5)
+        .min((b - t) as f32 * 0.5);
+    for y in t..b {
+        let dy = (d - f32::from((y - t).min(b - 1 - y)) - 0.5).max(0.);
+        let inset = (d - (d * d - dy * dy).max(0.).sqrt()).round() as i16;
+        let x = l + inset;
+        let width = (r - l - 2 * inset).max(1) as u16;
+        if let Some(prev) = rows.last_mut()
+            && prev.x == x
+            && prev.width == width
+            && prev.y + prev.height as i16 == y
+        {
+            prev.height += 1;
+        } else {
+            rows.push(Rectangle {
+                x,
+                y,
+                width,
+                height: 1,
+            });
+        }
+    }
+}
+
+impl Desktop {
+    pub fn clip_background(&mut self, ctx: &Context) {
+        let Some(mask) = &mut self.mask else { return };
+        let mut rows = Vec::new();
+        if self.inline {
+            let scale = ctx.pixels_per_point();
+            let area = ctx.content_rect();
+            if self.show_preferences {
+                rounded(&mut rows, area.shrink(6.), 22., scale);
+            } else if area.height() > 70. {
+                rounded(&mut rows, area.shrink(3.), 23., scale);
+            } else {
+                let a = self.app.appearance;
+                let c = pos2(area.center().x, 32.);
+                let r = Rect::from_center_size(c, vec2(a.width as f32, a.height as f32));
+                rounded(&mut rows, r, 21. - 10.5 * a.sky as f32, scale);
+                if !a.moving {
+                    for x in [r.left() - 21., r.right() + 21.] {
+                        if !a.minimized
+                            || (x > c.x
+                                && (!self.app.configured
+                                    || ctx.input(|i| {
+                                        i.pointer
+                                            .hover_pos()
+                                            .is_some_and(|q| r.expand2(vec2(43., 13.)).contains(q))
+                                    })))
+                        {
+                            rounded(
+                                &mut rows,
+                                Rect::from_center_size(pos2(x, c.y), Vec2::splat(28.)),
+                                14.,
+                                scale,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if mask.apply(rows).is_err() {
+            self.mask = None;
+        }
+    }
+}

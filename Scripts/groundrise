@@ -2,13 +2,11 @@
 set -eu
 app="$HOME/Applications/Groundrise.app"
 case "${1:-open}" in
-open) exec /usr/bin/open "$app" ;;
-practice)
-  if /usr/bin/pgrep -x Groundrise >/dev/null; then
-    exec "$app/Contents/MacOS/Groundrise" practice
-  fi
-  exec /usr/bin/open "$app" --args --practice ;;
-test|status) exec "$app/Contents/MacOS/Groundrise" "$@" ;;
-setup|login|connect|logout|help|--help) exec "$app/Contents/Helpers/GroundriseLink" "$@" ;;
-*) exec "$app/Contents/MacOS/Groundrise" help ;;
+  open) exec /usr/bin/open "$app" ;;
+  practice|settings)
+    if /usr/bin/pgrep -x Groundrise >/dev/null; then
+      exec "$app/Contents/MacOS/Groundrise" "$1"
+    fi
+    exec /usr/bin/open "$app" --args "--$1" ;;
+  *) exec "$app/Contents/MacOS/Groundrise" "$@" ;;
 esac

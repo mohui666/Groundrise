@@ -1,0 +1,79 @@
+[package]
+name = "groundrise"
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A realtime, voice-driven desktop assistant"
+repository = "https://github.com/mohui666/Groundrise"
+publish = false
+default-run = "groundrise"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+crossbeam-channel = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-normalization = "0.1"
+
+futures-util = { version = "0.3", features = ["sink"] }
+jpeg-encoder = "0.7"
+libc = "0.2"
+tokio = { version = "1", features = ["rt-multi-thread", "io-std", "io-util", "macros", "sync", "time", "net"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+zeroize = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rpassword = "7"
+hound = "3.5"
+png = "0.18"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = "0.3.2"
+objc2-application-services = "0.3.2"
+objc2-av-foundation = "0.3.2"
+objc2-avf-audio = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-core-media = "0.3.2"
+objc2-core-video = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-screen-capture-kit = "0.3.2"
+objc2-speech = "0.3.2"
+objc2-vision = "0.3.2"
+security-framework = "3.7"
+
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+eframe = { version = "0.33", default-features = false, features = ["default_fonts","glow","x11","wayland"] }
+cpal = "0.16"
+fontdb = "0.23"
+raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version="0.54", features=["Media_Ocr","Graphics_Imaging","Storage_Streams","Foundation","Foundation_Collections","Globalization","Win32_System_WinRT","Win32_System_Com","Win32_UI_Accessibility"] }
+windows-sys = {version="0.61",features=["Win32_Foundation","Win32_Graphics_Gdi","Win32_UI_Input_KeyboardAndMouse","Win32_UI_WindowsAndMessaging","Win32_UI_HiDpi","Win32_Security_Credentials","Win32_System_Threading","Win32_System_Diagnostics_ToolHelp","Win32_System_Console","Win32_System_LibraryLoader","Win32_Graphics_Dwm","Win32_Storage_Xps","Win32_UI_Accessibility"]}
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8"
+x11rb = { version = "0.13", features=["xtest","shape","xfixes","randr","composite"] }
+
+[profile.release]
+strip = "symbols"
+lto = "thin"
+codegen-units = 8
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+undocumented_unsafe_blocks = "deny"
+allow_attributes_without_reason = "deny"
+await_holding_lock = "deny"
+
+[build-dependencies]
+serde_json = "1"
