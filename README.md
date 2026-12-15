@@ -17,7 +17,7 @@
   <a href="#开发">从源码构建</a>
 </p>
 
-<p align="center"><code>Rust</code>　<code>macOS</code>　<code>Windows</code>　<code>Linux · X11</code>　<code>OpenAI Realtime</code></p>
+<p align="center"><a href="#语言构成"><code>v0.4.0 · Rust 83.58%</code></a>　<code>macOS</code>　<code>Windows</code>　<code>Linux · X11</code>　<code>OpenAI Realtime</code></p>
 
 <p align="center">
   <img src="Docs/motion.gif" width="790" alt="点一下日出，输入框收成一枚图标。再点展开，动画中途可以反向。">
@@ -129,6 +129,33 @@ Windows 和 Linux 的设置入口位于浮窗右侧的齿轮。Linux 需要系�
 密钥由本机连接组件写入 macOS 钥匙串、Windows 凭据管理器或 Linux Secret Service。普通偏好与密钥分开存储。更新密钥时先验证，验证通过才替换。
 
 桌面模式会把所选范围的画面、识别出的文字和指令发给 OpenAI。实时语音会发送麦克风音频，本机听写模式发送识别文本。应用无法识别所有敏感内容，输密码、验证码或处理私人资料前请先停止共享。模型可能点错，重要操作留意实际界面。
+
+## 语言构成
+
+[GitHub Linguist](https://github.com/github-linguist/linguist) 9.8.2 按源码字节统计。v0.4.0 的实时会话、屏幕采集、语音、交互和跨平台界面都由 Rust 实现。8 个 Swift 文件中，7 个用于 [Mac 原生界面](ui/macos)，1 个提供[测试窗口](ui/fixtures/TestWindow.swift)。
+
+| 版本 | Rust | Swift | Shell | C |
+| --- | ---: | ---: | ---: | ---: |
+| [v0.4.0](https://github.com/mohui666/Groundrise/tree/01a372db0d947b6ccae60e8ec516d1524c753fb9) | **83.58%** | 14.97% | 1.39% | 0.06% |
+| [v0.3.0](https://github.com/mohui666/Groundrise/tree/v0.3.0) | 0% | 98.24% | 1.61% | 0.15% |
+
+<details>
+<summary>复核统计</summary>
+
+在仓库根目录运行 `github-linguist --breakdown`。若要核对发布时的数字，可在两个独立目录中检出对应版本。
+
+```sh
+gem install github-linguist -v 9.8.2
+git clone https://github.com/mohui666/Groundrise.git groundrise-040
+git -C groundrise-040 checkout --detach 01a372db0d947b6ccae60e8ec516d1524c753fb9
+(cd groundrise-040 && github-linguist --breakdown)
+git clone --branch v0.3.0 --depth 1 https://github.com/mohui666/Groundrise.git groundrise-030
+(cd groundrise-030 && github-linguist --breakdown)
+```
+
+v0.4.0 包含 54 个 Rust 文件，Linguist 默认排除 `examples/` 里的两个示例。计入统计的 52 个 Rust 文件共 402,975 字节，8 个 Swift 文件共 72,155 字节。
+
+</details>
 
 ## 开发
 
