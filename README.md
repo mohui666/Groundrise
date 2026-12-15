@@ -40,7 +40,7 @@
 | 设备 | 启动方式 | 验证范围 |
 | --- | --- | --- |
 | [**macOS 15+**](https://github.com/mohui666/Groundrise/releases/download/v0.4.0/Groundrise-v0.4.0-macOS-universal.zip) · Apple Silicon / Intel | 解压后双击 `安装Groundrise.command`，也可以单独使用 `Groundrise.app` | Apple Silicon 实机。Intel 切片在 Rosetta 下启动 |
-| [**Windows x64**](https://github.com/mohui666/Groundrise/releases/download/v0.4.0/Groundrise-v0.4.0-Windows-x64.zip) | 解压整个目录，双击 `groundrise.exe`。把 `groundrise-link.exe` 留在旁边 | 预览版。通过 Wine 窗口、截图和输入测试，原生 Windows 待验证 |
+| [**Windows x64**](https://github.com/mohui666/Groundrise/releases/download/v0.4.0/Groundrise-v0.4.0-Windows-x64.zip) | 解压整个目录，双击 `groundrise.exe`。把 `groundrise-link.exe` 留在旁边 | 预览版。在 Ubuntu 的 Wine 9.0 下通过窗口、截图和输入测试，原生 Windows 待验证 |
 | Linux [**ARM64**](https://github.com/mohui666/Groundrise/releases/download/v0.4.0/Groundrise-v0.4.0-Linux-arm64.tar.gz) / [**x86_64**](https://github.com/mohui666/Groundrise/releases/download/v0.4.0/Groundrise-v0.4.0-Linux-x86_64.tar.gz) | 解压后运行 `./groundrise`，同目录保留 `groundrise-link` | 预览版。Ubuntu 24.04，桌面控制使用 X11。Wayland 可试用相册 |
 
 Mac 下载包使用本地签名，未经 Apple 公证。设置中的权限页可以检查屏幕录制、辅助功能和麦克风。安装脚本会把应用放进 `~/Applications`，保留上一版和已配对的连接组件。升级后系统可能要求重新授权。
@@ -83,9 +83,10 @@ Windows 和 Linux 的设置入口位于浮窗右侧的齿轮。Linux 需要系�
 | 实时中文语音 | 从首块音频到首次标注，v0.4.0 安装版用时 5.212 秒，这次没有重连 |
 | 连续两句语音 | 另一次录制中，4.272 秒出现收藏说明。第二句要求换一张照片，20.351 秒时切换到第 2 张。全程收到 4 次画面回执，收藏未改变 |
 | 两条文字指令 | 两处说明都避开了目标，随后切到第 2 张。模型侧累计确认 3 帧，重连 0 次 |
+| Mac 浮窗 | 在练习相册里改问「上一张」和「收藏」，再让模型点「上一张」。从第 1 张回到第 3 张，收起再展开仍在第 3 张 |
 | Mac 后台窗口 | 在非前台 AppKit 窗口中输入中文、全选替换、单击、双击、右键、滚动和拖动。8 组操作后系统光标位置相同 |
-| Windows 兼容层 | 在 Wine 的 Win32 窗口中读到黑白分区，验证文字、按键、左右键、滚轮和拖动回执 |
-| Linux X11 | 在独立 Xvfb 桌面验证定向输入、真实指针模式、窗口捕获与标注点击穿透 |
+| Windows 兼容层 | Ubuntu 24.04 上的 Wine 9.0 / Xvfb 读到 364 × 177 窗口内的黑白分区。中文、方向键、单击、双击、右键、滚轮和拖动均有回执，系统光标位置未变 |
+| Linux X11 | 在独立 Xvfb 桌面验证定向输入、真实指针模式、窗口捕获与标注点击穿透。ARM64 安装包还使用临时密钥环验证了配置状态和移除操作 |
 
 这些是单次实测，网络、页面和模型负载都会改变实际延迟。相册测试用合成语音和内置图片，提前建立连接，沿用升级前已配对的 Mac 连接组件。全新安装包仅含 Rust 连接组件。两句语音测试使用相同模型和练习相册，记录界面事件后按原时间重绘。上面的动图和截图由 macOS 界面渲染器生成。
 
@@ -141,6 +142,8 @@ Windows 和 Linux 的设置入口位于浮窗右侧的齿轮。Linux 需要系�
 
 <details>
 <summary>复核统计</summary>
+
+[GitHub 的侧栏统计](https://github.com/github-linguist/linguist/blob/main/docs/how-linguist-works.md#how-linguist-works-on-githubcom)由后台任务计算，可能晚于默认分支更新。表中数字取自对应提交，未使用语言覆盖规则。
 
 在仓库根目录运行 `github-linguist --breakdown`。若要核对发布时的数字，可在两个独立目录中检出对应版本。
 
@@ -203,6 +206,8 @@ cargo test --locked --test windows -- win32_desktop --ignored --nocapture
 ```
 
 最后一条命令创建一次性窗口并向它发送测试输入。运行界面需要支持 OpenGL 的显示驱动。OCR 使用 Windows 已安装的识别语言。
+
+兼容层的结果随显示驱动变化。在 Mac 的 Whisky / Wine 11.19 中，相同测试无法读取完整的窗口画面。Mac 用户请直接使用原生安装包。
 
 </details>
 
