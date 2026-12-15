@@ -3,8 +3,50 @@ set -eu
 app="$HOME/Applications/Groundrise.app"
 case "${1:-open}" in
   open) exec /usr/bin/open "$app" ;;
+  help|-h|--help)
+    "$app/Contents/MacOS/Groundrise" help
+    print '  repair-permissions [screen|accessibility|both]   修复 Mac 已开启却不生效的权限' ;;
+  repair-permissions)
+    # Only a deliberate local action can remove a permission record. The app
+    # still has to request access, and the user grants it through macOS.
+    case "${2-both}" in
+      screen) services=(ScreenCapture); labels="屏幕录制" ;;
+      accessibility) services=(Accessibility); labels="辅助功能" ;;
+      both) services=(ScreenCapture Accessibility); labels="屏幕录制和辅助功能" ;;
+      *) print -u2 '用法 groundrise repair-permissions [screen|accessibility|both]'; exit 2 ;;
+    esac
+    if (( $# > 2 )); then print -u2 '请一次选择一种修复范围。'; exit 2; fi
+    bundle_id=io.mohui666.Groundrise
+    /usr/bin/codesign --verify --strict --deep -R="identifier \"$bundle_id\"" "$app"
+    groundrise_require_closed() {
+      if /usr/bin/pgrep -u "$UID" -x Groundrise >/dev/null; then
+        print -u2 '请先按 ⌘Q 退出 Groundrise，再运行此命令。'
+        exit 1
+      fi
+    }
+    groundrise_require_closed
+    print -r -- "当前应用  $app"
+    print -r -- "仅重置 Groundrise 的$labels。你需要在系统设置中重新允许。"
+    if [[ ! -t 0 ]] || ! read -r 'answer?确认重置？[y/N] ' || [[ "$answer" != [yY] ]]; then
+      print '已取消，未更改权限。'
+      exit 1
+    fi
+    groundrise_require_closed
+    failed=0
+    for service in "${services[@]}"; do
+      if /usr/bin/tccutil reset "$service" "$bundle_id" >/dev/null; then
+        print "已重置 Groundrise 的 $service 记录。"
+      else
+        print -u2 "系统未能重置 $service。请在对应的隐私设置列表中移除旧条目，重新添加上面的应用。"
+        failed=1
+      fi
+    done
+    print '在 Groundrise 的「权限」页重新申请。若系统要求退出并重新打开，请按提示操作。'
+    print '列表里找不到应用时，点「+」，按 ⇧⌘G，输入 ~/Applications/Groundrise.app。'
+    /usr/bin/open "$app" --args --settings
+    exit "$failed" ;;
   practice|settings)
-    if /usr/bin/pgrep -x Groundrise >/dev/null; then
+    if /usr/bin/pgrep -u "$UID" -x Groundrise >/dev/null; then
       exec "$app/Contents/MacOS/Groundrise" "$1"
     fi
     exec /usr/bin/open "$app" --args "--$1" ;;

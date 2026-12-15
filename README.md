@@ -43,7 +43,7 @@
 | [**Windows x64**](https://github.com/mohui666/Groundrise/releases/download/v0.4.0/Groundrise-v0.4.0-Windows-x64.zip) | 解压整个目录，双击 `groundrise.exe`。把 `groundrise-link.exe` 留在旁边 | 预览版。在 Ubuntu 的 Wine 9.0 下通过窗口、截图和输入测试，原生 Windows 待验证 |
 | Linux [**ARM64**](https://github.com/mohui666/Groundrise/releases/download/v0.4.0/Groundrise-v0.4.0-Linux-arm64.tar.gz) / [**x86_64**](https://github.com/mohui666/Groundrise/releases/download/v0.4.0/Groundrise-v0.4.0-Linux-x86_64.tar.gz) | 解压后运行 `./groundrise`，同目录保留 `groundrise-link` | 预览版。Ubuntu 24.04，桌面控制使用 X11。Wayland 可试用相册 |
 
-Mac 下载包使用本地签名，未经 Apple 公证。设置中的权限页可以检查屏幕录制、辅助功能和麦克风。安装脚本会把应用放进 `~/Applications`，保留上一版和已配对的连接组件。升级后系统可能要求重新授权。
+Mac 下载包使用本地签名，未经 Apple 公证。设置中的权限页可以检查屏幕录制、辅助功能和麦克风。安装脚本会把应用放进 `~/Applications`，保留上一版和已配对的连接组件。升级后系统可能要求重新授权。遇到开关已打开但仍无法操作的情况，请看 [Mac 权限修复](#mac-权限修复)。
 
 1. **打开设置 → 连接**。粘贴自己的 OpenAI API Key，点「验证并保存」。连接测试只建立两个会话，不发送画面或录音。
 2. **打开练习相册**。输入上面的第一句话。相册只共享内置图片，模型调用正常计费。
@@ -56,6 +56,24 @@ Mac 下载包使用本地签名，未经 Apple 公证。设置中的权限页可
 <p align="center"><img src="Docs/settings.png" width="512" alt="设置里的连接页，可测试、验证保存、移除 API Key 或直接进入练习相册。"></p>
 
 Windows 和 Linux 的设置入口位于浮窗右侧的齿轮。Linux 需要系统密钥环和 `libsecret-tools`。桌面标注需要支持透明窗口的合成器，练习相册提供窗口内标注。
+
+</details>
+
+### Mac 权限修复
+
+**系统开关已经打开，Groundrise 却仍显示「允许…」？** 本地签名可能随版本改变，macOS 里的旧授权仍然指向上一次安装。[Apple 对本地签名的说明](https://developer.apple.com/forums/thread/751658)
+
+1. 按 <kbd>⌘</kbd> + <kbd>Q</kbd> 退出 Groundrise。重新授权时选中平时使用的那一份 App。用安装脚本安装时，请认准 `~/Applications/Groundrise.app`。
+2. 在「系统设置 → 隐私与安全性」中，只从失效的列表移除旧的 Groundrise 条目。对应列表是「录屏与系统录音」和「辅助功能」，部分系统把后者叫作「设备控制和数据访问」。
+3. 点列表里的「+」，按 <kbd>⇧</kbd> + <kbd>⌘</kbd> + <kbd>G</kbd>，输入上面的应用路径。选择当前 App 并开启开关。按系统提示退出并重新打开。
+4. 在 Groundrise 的「设置 → 权限」页确认两处都显示「已允许」。选择一个无敏感内容的窗口试一次读屏和点击。练习相册不需要这两项授权。
+
+<details>
+<summary>用命令行清理旧记录</summary>
+
+从当前源码安装后，可以在第 2 步运行 `~/.local/bin/groundrise repair-permissions`。v0.4.0 压缩包里的启动脚本还没有这个命令，已安装该版本的用户可以直接在新版仓库根目录运行 `Scripts/groundrise repair-permissions`，无需替换 App。
+
+默认处理以上两项。只修一项时，追加 `screen` 或 `accessibility`。手动确认后，脚本用 [macOS 的 tccutil](https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos) 清理 Groundrise 的对应授权记录，并打开设置。请在系统里重新授权。麦克风、钥匙串和其他应用不受影响。
 
 </details>
 
@@ -84,6 +102,7 @@ Windows 和 Linux 的设置入口位于浮窗右侧的齿轮。Linux 需要系�
 | 连续两句语音 | 另一次录制中，4.272 秒出现收藏说明。第二句要求换一张照片，20.351 秒时切换到第 2 张。全程收到 4 次画面回执，收藏未改变 |
 | 两条文字指令 | 两处说明都避开了目标，随后切到第 2 张。模型侧累计确认 3 帧，重连 0 次 |
 | Mac 浮窗 | 在练习相册里改问「上一张」和「收藏」，再让模型点「上一张」。从第 1 张回到第 3 张，收起再展开仍在第 3 张 |
+| Mac 真实读屏与点击 | 修复旧授权后重启安装版。只共享独立测试窗口，指令没有给出水果名。Realtime 读到随机显示的「葡萄」，填对输入框并单击一次「检验左键」，目标窗口独立确认了文字匹配和单击 |
 | Mac 后台窗口 | 在非前台 AppKit 窗口中输入中文、全选替换、单击、双击、右键、滚动和拖动。8 组操作后系统光标位置相同 |
 | Windows 兼容层 | Ubuntu 24.04 上的 Wine 9.0 / Xvfb 读到 364 × 177 窗口内的黑白分区。中文、方向键、单击、双击、右键、滚轮和拖动均有回执，系统光标位置未变 |
 | Linux X11 | 在独立 Xvfb 桌面验证定向输入、真实指针模式、窗口捕获与标注点击穿透。ARM64 安装包还使用临时密钥环验证了配置状态和移除操作 |
@@ -180,7 +199,9 @@ Scripts/install.sh
 ~/.local/bin/groundrise practice
 ```
 
-要同时打包两种架构，先安装 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 两个 Rust target，再用 `UNIVERSAL=1 Scripts/build.sh`。本地升级可用 `KEEP_PAIRED=0 Scripts/install.sh` 跳过旧连接组件。安装包始终只包含当前版本的 Rust 程序。
+要同时打包两种架构，先安装 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 两个 Rust target，再用 `UNIVERSAL=1 Scripts/build.sh`。本地升级可用 `KEEP_PAIRED=0 Scripts/install.sh` 跳过旧连接组件。发布包只包含当前版本的 Rust 程序。
+
+经常重新编译时，可用 `SIGN_IDENTITY` 指定同一个 Apple 开发者签名身份。安装器会保留证书签名包的原始内容，只有本地临时签名的构建会尝试带上旧连接组件。升级前先退出正在运行的安装版。
 
 ```sh
 Scripts/test.sh
