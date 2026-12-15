@@ -15,11 +15,13 @@ enum Vault {
         q[kSecUseAuthenticationContext as String]=context
         var out:CFTypeRef?
         let result=SecItemCopyMatching(q as CFDictionary,&out)
-        if result==errSecItemNotFound {throw Failure("请在终端运行 groundrise setup 配置 Responses API。")}
+        if result==errSecItemNotFound {throw Failure("请在终端运行 groundrise setup 配置 OpenAI Realtime。")}
         if result==errSecInteractionNotAllowed || result==errSecAuthFailed || result==errSecUserCanceled {throw Failure("钥匙串未连接。请点「连接钥匙串」后再试。")}
         try check(result)
         guard let data=out as? Data else{throw Failure("请重新配置 API。")}
-        return try JSONDecoder().decode(Connection.self,from:data)
+        let saved=try JSONDecoder().decode(Connection.self,from:data)
+        guard Connection.supports(saved.endpoint),!saved.key.isEmpty else{throw Failure("请重新运行 groundrise setup 配置 OpenAI Realtime。")}
+        return Connection(endpoint:Connection.standard,model:Connection.realtimeModel,key:saved.key)
     }
     static var configured:Bool {
         var q=item;q[kSecReturnAttributes as String]=true
@@ -29,7 +31,7 @@ enum Vault {
     static func save(_ c:Connection)throws{
         let v=[kSecValueData as String:try JSONEncoder().encode(c)]
         let r=SecItemUpdate(item as CFDictionary,v as CFDictionary)
-        if r==errSecItemNotFound {var q=item; q.merge(v){_,b in b};q[kSecAttrLabel as String]="Groundrise Responses API";try check(SecItemAdd(q as CFDictionary,nil))}
+        if r==errSecItemNotFound {var q=item; q.merge(v){_,b in b};q[kSecAttrLabel as String]="Groundrise Realtime API";try check(SecItemAdd(q as CFDictionary,nil))}
         else {try check(r)}
     }
     static func clear()throws {
@@ -39,9 +41,9 @@ enum Vault {
 }
 enum CLI {
     static let help="""
-    groundrise setup [--url https://api.openai.com/v1/responses] [--model gpt-6.1-terra]
-    groundrise status    查看接口和模型
-    groundrise test      用短文本测试连接
+    groundrise setup     隐藏输入 API Key，验证 Realtime 后存入钥匙串
+    groundrise status    查看配置及模型
+    groundrise test      测试 Realtime 连接，不采集屏幕或声音
     groundrise connect   手动连接已有钥匙串配置
     groundrise practice  打开练习相册
     groundrise logout    从钥匙串删除配置
@@ -59,22 +61,16 @@ enum CLI {
     @MainActor static func run(_ args:[String])async throws{
         switch args.first {
         case "setup","login":
-            var url=Connection.standard,model=Connection.terra
-            var a=Array(args.dropFirst())
-            while !a.isEmpty {
-                guard a.count>=2 else{throw Failure(help)}
-                let flag=a.removeFirst(),value=a.removeFirst()
-                if flag=="--url"{url=try Connection.url(value)}
-                else if flag=="--model" && !value.trim.isEmpty {model=value}
-                else {throw Failure(help)}
-            }
-            print("接口  \(url.absoluteString)\n模型  \(model)\n连接测试仅发送短文本。视觉任务会上传屏幕和指令。官方实时模式通过 OpenAI Realtime 连接发送变化的画面，开启共享语音后也会发送声音，按 API 用量计费。")
-            let c=Connection(endpoint:url,model:model,key:try secret())
-            try await Responses.test(c);try Vault.save(c)
+            guard args.count==1 else{throw Failure(help)}
+            print("OpenAI Realtime · \(Connection.realtimeModel)\n测试仅建立实时连接。执行任务时会向 OpenAI 发送指令和共享画面，实时语音模式还会发送音频，按 API 用量计费。")
+            let c=Connection(endpoint:Connection.standard,model:Connection.realtimeModel,key:try secret())
+            try await RealtimeSocket.test(c)
+            try Vault.save(c)
             print("连接成功。密钥已存入登录钥匙串。")
             DistributedNotificationCenter.default().postNotificationName(NSNotification.Name("io.mohui666.Groundrise.updated"),object:nil,userInfo:nil,deliverImmediately:true)
         case "test":
-            try await Responses.test(Vault.load());print("Responses 连接成功。")
+            try await RealtimeSocket.test(Vault.load())
+            print("Realtime 已连接 · "+Connection.realtimeModel)
         case "connect":
             _=try Vault.load(interactive:true)
             print("已连接。后续使用同一版 GroundriseLink 时，可在系统授权框选择始终允许。")

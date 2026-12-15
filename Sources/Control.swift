@@ -54,7 +54,7 @@ import AVFoundation
             }
         }
         rt.preview={ [weak self] step in
-            guard let self, self.s.busy, !self.s.held,!self.s.practice,!self.s.targetingBackground,
+            guard let self, self.s.busy, !self.s.held,!self.s.practice,!self.s.targetingBackground,!self.s.systemPointer,
                   step.action.targeted,let x=step.x,let y=step.y else{return}
             guard let a=self.currentArea else{return}
             let p=CGPoint(x:a.minX+a.width*CGFloat(x)/1000,y:a.minY+a.height*CGFloat(y)/1000)
@@ -93,7 +93,7 @@ import AVFoundation
     func connect()async throws {
         if rt.ready{return}
         s.connectionLabel="连接中"
-        let scope=s.selected==nil ? "":"Only one background window is shared. Use ordinary in-window controls. Prefer shortcuts to changing focus via uncertain clicks. Do not switch apps or create a new window."
+        let scope=s.selected==nil ? "":"Only one window is shared. Use ordinary controls and shortcuts within it. Stay in the current tab and window."
         try await rt.start(credentials(),instructions:s.preference+" "+scope,fast:s.fast)
         s.connectionLabel="实时"
     }
@@ -263,8 +263,10 @@ import AVFoundation
             currentArea=f.area
             if partial && revision != expected{return}
             s.modelRunning=true
+            var seen:[Hit]?
             if !s.practice && (!partial || !prior.isEmpty) {
-                if let map=try? await f.landmarks(),!map.isEmpty {rt.observe(map)}
+                seen=try? await f.recognize()
+                if let seen,!seen.isEmpty {rt.observe(f.landmarks(seen))}
                 try Task.checkCancellation()
             }
             let result=try await rt.beginTurn(pendingGoal,context:explanation)
@@ -301,12 +303,16 @@ import AVFoundation
             s.statusLine=step.progress
             s.message=""
             do {
-                try await s.run(step,proposed:f)
+                try await s.run(step,proposed:f,seen:seen)
                 try Task.checkCancellation()
                 if typing {s.record(step)}
                 completedActions.append(step.summary)
                 if completedActions.count>25{completedActions.removeFirst()}
-                rt.finishAction("Input dispatched: "+step.summary+". Its effect is unverified. Check the next image, use WAIT while loading, then continue.")
+                if step.action == .guide {
+                    rt.finishAction("Annotations displayed by the client. They are intentionally excluded from screenshots.")
+                }else{
+                    rt.finishAction("Input dispatched: "+step.summary+". Its effect is unverified. Check the next image, use WAIT while loading, then continue.")
+                }
                 trace?("action."+step.action.rawValue)
             }catch is RefreshObservation {
                 try Task.checkCancellation()

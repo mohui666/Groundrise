@@ -80,6 +80,13 @@ struct GuideLayout {
             }
         }
         around(t,gap:margin)
+        if t.width>2*t.height {
+            // Wide headings often leave open space near either end.
+            for left in [t.minX,t.midX-w/2,t.maxX-w,screen.minX,screen.maxX-w] {
+                add(left,t.minY-h-margin)
+                add(left,t.maxY+margin)
+            }
+        }
         if let outside {around(outside,gap:24)}
         for obstacle in protected.prefix(24) where obstacle.insetBy(dx:-w,dy:-h).intersects(t){
             for dy:CGFloat in [0,-h-22,h+22] {
@@ -102,7 +109,9 @@ struct GuideLayout {
         }
         func score(_ b:CGRect)->CGFloat{
             let padded=b.insetBy(dx:-12,dy:-12)
-            var penalty=hypot(t.midX-b.midX,t.midY-b.midY)
+            let dx=max(0,t.minX-b.maxX,b.minX-t.maxX)
+            let dy=max(0,t.minY-b.maxY,b.minY-t.maxY)
+            var penalty=hypot(dx,dy)+0.06*hypot(t.midX-b.midX,t.midY-b.midY)
             if b.insetBy(dx:-21,dy:-21).intersects(t){penalty+=10_000_000}
             for other in important {
                 let overlap=padded.intersection(other)
@@ -119,12 +128,20 @@ struct GuideLayout {
         var box=options[0],start=CGPoint.zero,tip=CGPoint.zero,control=CGPoint.zero
         for (b,cost) in candidates.prefix(55) {
             if cost>=best{break}
-            let a=edge(b,t.center)
-            let e=edge(t,a)
+            let inset=min(t.width/2,18)
+            let near=min(t.maxX-inset,max(t.minX+inset,b.midX))
+            var ends=[edge(t,edge(b,t.center))]
+            if t.width>2*t.height && (b.maxY<t.minY || b.minY>t.maxY) {
+                for x in [near,t.minX+inset,t.maxX-inset]{
+                    ends.append(CGPoint(x:x,y:b.maxY<t.minY ? t.minY:t.maxY))
+                }
+            }
+            for e in ends {
+            let a=edge(b,e)
             for bend:CGFloat in [0.15,-0.15,0,0.3,-0.3,0.48,-0.48]{
                 let dx=e.x-a.x,dy=e.y-a.y
                 let knee=CGPoint(x:min(screen.maxX,max(screen.minX,a.x+dx*0.5-dy*bend)),y:min(screen.maxY,max(screen.minY,a.y+dy*0.5+dx*bend)))
-                var penalty=cost+(bend==0 ? 8:abs(bend)*20)
+                var penalty=cost+0.68*hypot(dx,dy)+(bend==0 ? 8:abs(bend)*20)
                 let region=CGRect(origin:a,size:CGSize(width:1,height:1)).union(CGRect(origin:knee,size:CGSize(width:1,height:1))).union(CGRect(origin:e,size:CGSize(width:1,height:1))).insetBy(dx:-6,dy:-6)
                 let blockers=lines.filter{$0.intersects(region)}.map{$0.insetBy(dx:-4,dy:-4)}
                 for j in 1..<25{
@@ -134,6 +151,7 @@ struct GuideLayout {
                     if penalty>=best{break}
                 }
                 if penalty<best {best=penalty;box=b;start=a;control=knee;tip=e}
+            }
             }
         }
         let bounds=box.union(t).union(CGRect(origin:control,size:.init(width:1,height:1))).insetBy(dx:-16,dy:-16)
@@ -151,6 +169,7 @@ struct GuideLayout {
     var layout:GuideLayout?
     var order:Int?
     var proof:TargetProof?
+    var owner:WindowBinding?
     var card:CGRect {layout?.card ?? .zero}
     private func local(_ p:CGPoint)->CGPoint {
         CGPoint(x:p.x-(layout?.union.minX ?? 0),y:p.y-(layout?.union.minY ?? 0))
@@ -167,11 +186,14 @@ struct GuideLayout {
         p.lineBreakMode = .byWordWrapping
         return p
     }
+    static func captionFont(_ text:String)->NSFont{
+        text.isEmpty ? .systemFont(ofSize:15,weight:.medium):.systemFont(ofSize:13)
+    }
     static func measure(_ text:String,caption:String,numbered:Bool)->CGSize{
         let pad:CGFloat=numbered ? 54:28
         let title=(text as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:14,weight:.semibold)]).width
         if caption.isEmpty{return CGSize(width:min(280,max(58,ceil(title)+pad)),height:36)}
-        let f=NSFont.systemFont(ofSize:13)
+        let f=captionFont(text)
         let line=(caption as NSString).size(withAttributes:[.font:f]).width
         let width=min(248,max(122,title,min(232,line+4)))
         let measured=(caption as NSString).boundingRect(with:CGSize(width:width,height:340),options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:f,.paragraphStyle:paragraph()])
@@ -218,8 +240,19 @@ struct GuideLayout {
         if !caption.isEmpty {
             let y=b.minY+(text.isEmpty ? 10:31)
             let zone=CGRect(x:left,y:y,width:b.maxX-left-12,height:b.maxY-y-6)
-            (caption as NSString).draw(with:zone,options:[.usesLineFragmentOrigin,.usesFontLeading,.truncatesLastVisibleLine],attributes:[.font:NSFont.systemFont(ofSize:13),.foregroundColor:fg.withAlphaComponent(0.94),.paragraphStyle:Self.paragraph()])
+            (caption as NSString).draw(with:zone,options:[.usesLineFragmentOrigin,.usesFontLeading,.truncatesLastVisibleLine],attributes:[.font:Self.captionFont(text),.foregroundColor:fg.withAlphaComponent(0.94),.paragraphStyle:Self.paragraph()])
         }
+    }
+}
+
+@MainActor final class PointerHalo:NSView {
+    var pressed=false {didSet{needsDisplay=true}}
+    override func draw(_ dirtyRect:NSRect){
+        let circle=NSBezierPath(ovalIn:bounds.insetBy(dx:pressed ? 11:6,dy:pressed ? 11:6))
+        let blue=NSColor(hex:0x1a90ff)
+        blue.withAlphaComponent(pressed ? 0.25:0.08).setFill();circle.fill()
+        NSColor.white.withAlphaComponent(0.91).setStroke();circle.lineWidth=4;circle.stroke()
+        blue.setStroke();circle.lineWidth=2.3;circle.stroke()
     }
 }
 
@@ -240,13 +273,14 @@ struct GuideLayout {
     }
     func clear(){closeButton?.orderOut(nil);hovered=nil;windows.forEach{$0.orderOut(nil)};windows=[];hidePointer();changed?(false)}
     func hidePointer(){cursor?.orderOut(nil);cursor=nil}
-    private func make(_ verb:Verb,_ r:CGRect,_ text:String="",caption:String="",layout:GuideLayout?=nil,order:Int?=nil)->NSPanel {
+    private func make(_ verb:Verb,_ r:CGRect,_ text:String="",caption:String="",layout:GuideLayout?=nil,order:Int?=nil,owner:WindowBinding?=nil)->NSPanel {
         let p=NSPanel(contentRect:r.flipped,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         p.isOpaque=false;p.backgroundColor = .clear;p.hasShadow=false;p.hidesOnDeactivate=false;p.ignoresMouseEvents=true;p.level = .statusBar
-        p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        p.collectionBehavior=[.fullScreenAuxiliary,.ignoresCycle]
         let view=Ink(frame:CGRect(origin:.zero,size:r.size));view.verb=verb;view.text=text;view.caption=caption;view.layout=layout;view.order=order;view.fg=foreground;view.bg=background;view.accent=accent
+        view.owner=owner
         p.contentView=view
-        if displayOverlays{
+        if displayOverlays && (owner?.inFront ?? true) {
             if verb != .move && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 p.alphaValue=0;p.orderFrontRegardless()
                 NSAnimationContext.runAnimationGroup{$0.duration=0.12;p.animator().alphaValue=1}
@@ -262,19 +296,34 @@ struct GuideLayout {
         let r=CGRect(x:point.x-9,y:point.y-7,width:37,height:37)
         if let cursor {cursor.setFrameOrigin(r.flipped.origin)} else {cursor=make(.move,r)}
     }
+    func halo(at point:CGPoint,pressed:Bool){
+        let rect=CGRect(x:point.x-23,y:point.y-23,width:46,height:46)
+        if !(cursor?.contentView is PointerHalo) {
+            hidePointer()
+            let window=make(.move,rect)
+            window.contentView=PointerHalo(frame:CGRect(origin:.zero,size:rect.size))
+            cursor=window
+        }
+        cursor?.setFrameOrigin(rect.flipped.origin)
+        (cursor?.contentView as? PointerHalo)?.pressed=pressed
+    }
     func mark(_ verb:Verb,_ rect:CGRect,_ text:String="",caption:String="",order:Int?=nil,avoiding:[CGRect]=[],proof:TargetProof?=nil,context:GuideContext=GuideContext()) {
         let screen=NSScreen.screens.first{$0.frame.flipped.contains(rect.center)} ?? NSScreen.main
         guard let screen else{return}
-        let title=verb == .note ? "" : (text.isEmpty ? "这里":String(text.prefix(40)))
+        // Leave long text in the document and keep only the explanation in the card.
+        let omitTitle=verb == .note || (!caption.trim.isEmpty && (text.count>22 || caption.token==text.token))
+        let title=omitTitle ? "" : (text.isEmpty ? "这里":String(text.prefix(40)))
         let subtitle=verb == .note ? String(text.prefix(200)) : String(caption.prefix(180))
         let size=Ink.measure(title,caption:subtitle,numbered:order != nil)
-        let area=screen.visibleFrame.flipped.union(rect).intersection(screen.frame.flipped)
+        let visible=screen.visibleFrame.flipped.union(rect).intersection(screen.frame.flipped)
+        let area=context.owner.map{visible.intersection($0.bounds)} ?? visible
+        guard !area.isEmpty else{return}
         let cards=windows.compactMap{($0.contentView as? Ink)?.card}
         let existing=windows.compactMap{($0.contentView as? Ink)?.layout?.target}
         let avoid=cards+existing+avoiding+context.controls+[panel?.frame.flipped ?? .zero]
-        let layout=GuideLayout.layout(for:rect,size:size,area:area,avoid:avoid,texts:context.texts,outside:context.window,exclusions:context.exclusions)
+        let layout=GuideLayout.layout(for:rect,size:size,area:area,avoid:avoid,texts:context.texts,outside:context.owner == nil ? context.window:nil,exclusions:context.exclusions)
         if windows.count>=12 {windows.removeFirst().orderOut(nil)}
-        let window=make(verb,layout.union,title,caption:subtitle,layout:layout,order:order)
+        let window=make(verb,layout.union,title,caption:subtitle,layout:layout,order:order,owner:context.owner)
         (window.contentView as? Ink)?.proof=proof
         windows.append(window)
         changed?(true)
@@ -308,12 +357,29 @@ struct GuideLayout {
         guard let current=hovered else{return}
         current.orderOut(nil);windows.removeAll{$0===current};closeButton?.orderOut(nil);hovered=nil;changed?(!windows.isEmpty)
     }
+    /// Never leave a guide on a different application or Space. A bound
+    /// window can continue receiving independent input while its ink is hidden.
+    func syncVisibility() {
+        guard displayOverlays,!windows.isEmpty else{return}
+        var visible=[CGWindowID:Bool]()
+        for window in windows {
+            guard let owner=(window.contentView as? Ink)?.owner else{continue}
+            if visible[owner.id]==nil {visible[owner.id]=owner.valid() && owner.inFront}
+            if visible[owner.id]==true {
+                if !window.isVisible{window.orderFrontRegardless()}
+            }else if window.isVisible{
+                window.orderOut(nil)
+                if hovered===window {closeButton?.orderOut(nil);hovered=nil}
+            }
+        }
+    }
     func checkHover(){
+        syncVisibility()
         guard !windows.isEmpty else{return}
         let mouse=NSEvent.mouseLocation
         if closeButton?.isVisible==true && closeButton?.frame.contains(mouse)==true {return}
         guard let w=windows.last(where:{
-            guard let v=$0.contentView as? Ink,let l=v.layout else{return false}
+            guard $0.isVisible,let v=$0.contentView as? Ink,let l=v.layout else{return false}
             return l.card.flipped.insetBy(dx:-10,dy:-10).contains(mouse) || l.target.flipped.insetBy(dx:-4,dy:-4).contains(mouse)
         }),let ink=w.contentView as? Ink else {
             closeButton?.orderOut(nil);hovered=nil;return
@@ -322,7 +388,7 @@ struct GuideLayout {
         hovered=w
         if closeButton==nil {
             let p=NSPanel(contentRect:CGRect(x:0,y:0,width:22,height:22),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-            p.backgroundColor = .clear;p.isOpaque=false;p.level = .popUpMenu;p.hidesOnDeactivate=false;p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary]
+            p.backgroundColor = .clear;p.isOpaque=false;p.level = .popUpMenu;p.hidesOnDeactivate=false;p.collectionBehavior=[.fullScreenAuxiliary]
             let button=NSButton(image:NSImage(systemSymbolName:"xmark.circle.fill",accessibilityDescription:"删除标注")!,target:self,action:#selector(removeHovered))
             button.isBordered=false;button.imageScaling = .scaleProportionallyUpOrDown;button.contentTintColor = .labelColor
             p.contentView=button;closeButton=p
@@ -333,6 +399,7 @@ struct GuideLayout {
 }
 
 struct GuideContext {
+    var owner:WindowBinding?
     var window:CGRect?
     var controls:[CGRect]=[]
     var texts:[CGRect]=[]
@@ -349,7 +416,7 @@ struct GuideContext {
         }
         return r
     }
-    @MainActor static func make(_ frame:Frame,hits:[Hit],practice:Bool,album:Album,panel:NSPanel?,pid:pid_t)->GuideContext {
+    @MainActor static func make(_ frame:Frame,hits:[Hit],practice:Bool,album:Album,panel:NSPanel?,pid:pid_t,binding:WindowBinding?=nil)->GuideContext {
         var c=GuideContext()
         c.texts=hits.map{$0.rect}
         if practice {
@@ -357,6 +424,9 @@ struct GuideContext {
             c.controls=album.buttons.map{$0.offsetBy(dx:frame.area.minX,dy:frame.area.minY)}
             let footer=CGRect(x:frame.area.minX,y:frame.area.maxY+7,width:frame.area.width,height:46)
             c.exclusions=[footer]
+        } else if let binding {
+            c.owner=binding
+            c.window=binding.bounds
         } else if let info=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],0) as? [[String:Any]]{
             for w in info where (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value==pid {
                 if let d=w[kCGWindowBounds as String] as? NSDictionary,let r=CGRect(dictionaryRepresentation:d),r.width>120,r.height>100,r.intersects(frame.area){

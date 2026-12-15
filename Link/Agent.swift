@@ -10,7 +10,6 @@ import Darwin
 @main @MainActor final class LinkAgent {
     private let connection:Connection
     private var sockets=[String:URLSessionWebSocketTask]()
-    private var requests=[String:Task<Void,Never>]()
     private let output=DispatchQueue(label:"Groundrise.Link.Output",qos:.userInitiated)
     init(_ config:Connection){connection=config}
     private static func checkParent()throws {
@@ -40,7 +39,7 @@ import Darwin
             }
             try checkParent()
             let c=try Vault.load(interactive:interactive)
-            guard try Connection.url(c.endpoint.absoluteString)==c.endpoint,!c.key.isEmpty else {throw Failure("请重新运行 groundrise setup。")}
+            guard c.endpoint==Connection.standard,!c.key.isEmpty else {throw Failure("请重新运行 groundrise setup。")}
             let agent=LinkAgent(c)
             let summary=String(decoding:try JSONEncoder().encode(Profile(url:c.endpoint,model:c.model)),as:UTF8.self)
             agent.emit(LinkMessage(.profile,"",summary))
@@ -53,7 +52,6 @@ import Darwin
             }
             for await message in input.stream {agent.route(message)}
             agent.sockets.values.forEach{$0.cancel(with:.goingAway,reason:nil)}
-            agent.requests.values.forEach{$0.cancel()}
         }catch{
             if server {
                 if let line=try? LinkMessage(.error,"",error.localizedDescription).line(){try? FileHandle.standardOutput.write(contentsOf:line)}
@@ -74,28 +72,11 @@ import Darwin
         let id=msg.channel
         guard !id.isEmpty,id.count<=64 else{return}
         switch msg.kind {
-        case .request:
-            guard requests[id]==nil else{return}
-            requests[id]=Task{
-                defer{requests[id]=nil}
-                do {
-                    guard let obj=try JSONSerialization.jsonObject(with:Data(msg.body.utf8)) as? [String:Any],
-                        obj["input"] != nil, obj.keys.allSatisfy({["input","instructions","reasoning","text","max_output_tokens"].contains($0)}) else {throw Failure("无效的模型请求。")}
-                    let value=try await Responses.send(connection,obj)
-                    if !Task.isCancelled {emit(LinkMessage(.result,id,value))}
-                }catch{if !Task.isCancelled{fail(id,error.localizedDescription)}}
-            }
         case .open:
             guard connection.endpoint==Connection.standard,sockets[id]==nil,sockets.count<3 else {fail(id,"无法开启实时连接。");return}
-            let endpoint:String
-            switch msg.body{
-            case "speech":endpoint="wss://api.openai.com/v1/realtime?intent=transcription"
-            case "screen":endpoint="wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1"
-            default:fail(id,"不支持的连接类型。");return
-            }
-            var request=URLRequest(url:URL(string:endpoint)!)
-            request.setValue("Bearer "+connection.key,forHTTPHeaderField:"Authorization")
-            let ws=Responses.client.webSocketTask(with:request)
+            let ws:URLSessionWebSocketTask
+            do{ws=try RealtimeSocket.make(connection,channel:msg.body)}
+            catch{fail(id,error.localizedDescription);return}
             ws.maximumMessageSize=8*1024*1024
             sockets[id]=ws;ws.resume()
             Task{
@@ -124,7 +105,6 @@ import Darwin
             }
         case .close:
             sockets.removeValue(forKey:id)?.cancel(with:.goingAway,reason:nil)
-            requests.removeValue(forKey:id)?.cancel()
         default:break
         }
     }

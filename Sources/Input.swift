@@ -32,22 +32,46 @@ enum Keyboard {
         guard AXUIElementCopyAttributeValue(root,kAXFocusedUIElementAttribute as CFString,&obj) == .success,let obj,CFGetTypeID(obj)==AXUIElementGetTypeID() else {return nil}
         return (obj as! AXUIElement)
     }
+    static func element(at point:CGPoint)->AXUIElement? {
+        let root=AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(root,0.08)
+        var target:AXUIElement?
+        if AXUIElementCopyElementAtPosition(root,Float(point.x),Float(point.y),&target) != .success{return nil}
+        return target
+    }
     static func verifyField(_ previous:AXUIElement?,binding:WindowBinding?=nil,shortcut:Bool=false) throws {
         if shortcut && previous==nil && focusedElement(binding)==nil{return}
         guard let previous,let field=focusedElement(binding),CFEqual(previous,field) else{throw Failure("输入焦点不明确或已改变。请重新选中输入框。")}
         try PrivateInput.check(field)
     }
-    static func execute(_ step:Step,_ p:CGPoint?,_ end:CGPoint?,speed:Int,pid:pid_t,binding:WindowBinding?=nil,interrupted:()->Bool) async throws {
+    static func execute(_ step:Step,_ p:CGPoint?,_ end:CGPoint?,speed:Int,pid:pid_t,binding:WindowBinding?=nil,systemPointer:Bool=false,halo:((CGPoint,Bool)->Void)?=nil,interrupted:()->Bool) async throws {
         func check() throws {
             try Task.checkCancellation()
             if interrupted(){throw Failure("你已接管键鼠，操作已中止。")}
-            if let binding{try binding.requireAvailable(key:step.action == .type || step.action == .key)}
+            if let binding{
+                try binding.requireAvailable(key:step.action == .type || step.action == .key)
+                if systemPointer && front?.processIdentifier != pid {throw Failure("请先将目标窗口切回前台。")}
+            }
             guard AXIsProcessTrusted(),(binding?.pid ?? front?.processIdentifier)==pid,pid != getpid() else {throw Failure("前台应用或辅助功能权限已改变。")}
         }
         try check()
         try PrivateInput.check(focusedElement(binding))
         let source=CGEventSource(stateID:.privateState)
         func key(_ e:CGEvent?)throws{guard let e else{throw Failure("无法创建按键事件。")};e.setIntegerValueField(.eventSourceUserData,value:tag);e.postToPid(pid)}
+        if systemPointer,let p,[.click,.move,.right,.double,.drag,.scroll].contains(step.action) {
+            // Direct events go through WindowServer only when the user chose
+            // the system pointer. Keep the independent path as the default.
+            if let binding {
+                guard binding.inFront,binding.bounds.contains(p),end.map(binding.bounds.contains) ?? true,
+                      WindowBinding.visible().first(where:{$0.bounds.contains(p)})?.id==binding.id else{
+                    throw Failure("请把目标窗口切回前台。")
+                }
+            }
+            try PrivateInput.check(element(at:p))
+            onRoute?("system."+step.action.rawValue)
+            try await SystemPointer.perform(step,at:p,end:end,speed:speed,halo:halo,check:check)
+            return
+        }
         switch step.action {
         case .scroll:
             let d=step.text
@@ -121,6 +145,64 @@ enum Keyboard {
                 }
             }
         default:throw Failure("无法执行该操作。")
+        }
+    }
+}
+
+@MainActor enum SystemPointer {
+    static func perform(_ step:Step,at target:CGPoint,end:CGPoint?,speed:Int,halo:((CGPoint,Bool)->Void)?,check:()throws->Void) async throws {
+        let source=CGEventSource(stateID:.privateState)
+        let right=step.action == .right
+        func post(_ event:CGEvent?,count:Int=0)throws {
+            guard let event else{throw Failure("无法创建鼠标事件。")}
+            event.flags=[]
+            event.setIntegerValueField(.eventSourceUserData,value:Desktop.tag)
+            if count>0 {event.setIntegerValueField(.mouseEventClickState,value:Int64(count))}
+            event.post(tap:.cghidEventTap)
+        }
+        func send(_ type:CGEventType,_ point:CGPoint,_ count:Int=0)throws {
+            halo?(point,type == .leftMouseDown || type == .leftMouseDragged || type == .rightMouseDown)
+            try post(CGEvent(mouseEventSource:source,mouseType:type,mouseCursorPosition:point,mouseButton:right ? .right:.left),count:count)
+        }
+        func glide(from start:CGPoint,to finish:CGPoint,drag:Bool=false)async throws {
+            let frames=drag ? [34,23,13][speed]:[25,14,6][speed]
+            for i in 1...frames {
+                try check()
+                let t=CGFloat(i)/CGFloat(frames),u=t*t*(3-2*t)
+                let p=CGPoint(x:start.x+(finish.x-start.x)*u,y:start.y+(finish.y-start.y)*u)
+                try send(drag ? .leftMouseDragged:.mouseMoved,p)
+                try await Task.sleep(for:.milliseconds(12))
+            }
+        }
+        try await glide(from:CGEvent(source:nil)?.location ?? target,to:target)
+        try check()
+        switch step.action {
+        case .move:return
+        case .scroll:
+            let d=step.text
+            guard ["up","down","left","right"].contains(d) else{throw Failure("未知滚动方向。")}
+            for value:Int32 in [74,123,132,88,43]{
+                try check()
+                let wheel=CGEvent(scrollWheelEvent2Source:source,units:.pixel,wheelCount:2,
+                                 wheel1:d=="up" ? value:d=="down" ? -value:0,
+                                 wheel2:d=="left" ? value:d=="right" ? -value:0,wheel3:0)
+                wheel?.location=target
+                try post(wheel)
+                try await Task.sleep(for:.milliseconds([35,17,9][speed]))
+            }
+        case .drag:
+            guard let end else{throw Failure("缺少拖动终点。")}
+            try send(.leftMouseDown,target,1)
+            defer{try? send(.leftMouseUp,CGEvent(source:nil)?.location ?? target,1)}
+            try await glide(from:target,to:end,drag:true)
+        default:
+            for index in 1...(step.action == .double ? 2:1){
+                if index>1{try await Task.sleep(for:.milliseconds(66))}
+                try check()
+                try send(right ? .rightMouseDown:.leftMouseDown,target,index)
+                defer{try? send(right ? .rightMouseUp:.leftMouseUp,target,index)}
+                try await Task.sleep(for:.milliseconds(38))
+            }
         }
     }
 }

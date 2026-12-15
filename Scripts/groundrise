@@ -8,6 +8,7 @@ practice)
     exec "$app/Contents/MacOS/Groundrise" practice
   fi
   exec /usr/bin/open "$app" --args --practice ;;
-setup|login|connect|test|status|logout|help|--help) exec "$app/Contents/Helpers/GroundriseLink" "$@" ;;
+test|status) exec "$app/Contents/MacOS/Groundrise" "$@" ;;
+setup|login|connect|logout|help|--help) exec "$app/Contents/Helpers/GroundriseLink" "$@" ;;
 *) exec "$app/Contents/MacOS/Groundrise" help ;;
 esac

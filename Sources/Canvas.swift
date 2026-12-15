@@ -56,6 +56,8 @@ func polygon(_ points:[CGPoint],_ color:NSColor) {
             polygon([point(0,58),point(width,104),point(width+96,111),point(0,111)],NSColor(hex:t.3))
             for j in 0..<50 {let x=CGFloat(j)*width/50; let y=59+46*x/width; let h=(1-x/width)*CGFloat(8+(j*19)%26); polygon([point(x-0.18*h,y+3),point(x,y-h),point(x+0.18*h,y+3)],NSColor(hex:t.3))}
         }
+        if index==1 {drawOcean()}
+        if index==2 {drawPeaks()}
         fill(CGRect(x:14,y:13,width:60,height:23),NSColor.black.withAlphaComponent(0.28),11.5)
         label("0\(index+1)  /  03",CGRect(x:14,y:13,width:60,height:23),11,.white,.semibold,center:true)
         label(names[index],CGRect(x:16,y:112,width:194,height:54),17,NSColor(hex:0x212539),.semibold)
@@ -82,4 +84,58 @@ struct AlbumView:NSViewRepresentable {
     let album:Album
     func makeNSView(context:Context)->Album {album}
     func updateNSView(_ nsView:Album,context:Context){}
+}
+
+private extension Album {
+    func drawOcean(){
+        let area=CGRect(x:0,y:0,width:482,height:111)
+        NSGradient(colors:[NSColor(hex:0x5596cc),NSColor(hex:0xffc6ac),NSColor(hex:0xffd58d)])!.draw(in:area,angle:90)
+        for r:CGFloat in [48,35,24] {
+            fill(CGRect(x:167-r,y:64-r,width:2*r,height:2*r),.white.withAlphaComponent(0.1),r)
+        }
+        fill(CGRect(x:149,y:44,width:36,height:36),NSColor(hex:0xfff7d9),18)
+        NSGradient(colors:[NSColor(hex:0x5395b4),NSColor(hex:0x17436c)])!.draw(in:CGRect(x:0,y:65,width:482,height:46),angle:90)
+        for i in 0..<88 {
+            let k=CGFloat(i),width=2+CGFloat((i*31)%29)
+            let y=65+CGFloat(i%46)
+            let x=i<42 ? 164+sin(k*1.2)*(y-57)*0.48-width/2:CGFloat(i*41%475)
+            fill(CGRect(x:x,y:y,width:width,height:0.85),NSColor(hex:i<42 ? 0xffe6bc:0xc6ecff).withAlphaComponent(i<42 ? 0.72:0.25),0.4)
+        }
+        let navy=NSColor(hex:0x1c3556)
+        polygon([.init(x:318,y:36),.init(x:318,y:77),.init(x:293,y:77)],NSColor(hex:0xfff6e1))
+        polygon([.init(x:321,y:47),.init(x:321,y:77),.init(x:338,y:77)],NSColor(hex:0xf9ab83))
+        polygon([.init(x:290,y:79),.init(x:342,y:79),.init(x:335,y:85),.init(x:298,y:85)],navy)
+        for i in 0..<4 {
+            let x=CGFloat(218+i*13),y=CGFloat(35+(i*7)%16)
+            let path=NSBezierPath();path.move(to:.init(x:x-5,y:y-2));path.curve(to:.init(x:x+5,y:y-2),controlPoint1:.init(x:x,y:y-2),controlPoint2:.init(x:x,y:y+5));navy.setStroke();path.lineWidth=1.1;path.stroke()
+        }
+    }
+    func drawPeaks(){
+        let area=CGRect(x:0,y:0,width:482,height:111)
+        NSGradient(colors:[NSColor(hex:0x101839),NSColor(hex:0x284c80),NSColor(hex:0x8ad3ce)])!.draw(in:area,angle:90)
+        for i in 0..<240 {
+            let x=CGFloat(i)*2
+            let y=35+sin(x/58)*13+cos(x/19)*3
+            let shade=NSColor(hex:0x6ff6d2).withAlphaComponent(0.26+sin(x/21)*0.10)
+            NSGradient(colors:[shade.withAlphaComponent(0),shade])!.draw(in:CGRect(x:x,y:0,width:2,height:y),angle:90)
+        }
+        for i in 0..<72 {
+            let r:CGFloat=i%7==0 ? 1.5:0.78
+            fill(CGRect(x:CGFloat(i*67%481),y:CGFloat((i*89)%55),width:r,height:r),.white.withAlphaComponent(0.76),r/2)
+        }
+        fill(CGRect(x:365,y:16,width:23,height:23),NSColor(hex:0xf5fcff),12)
+        func peak(_ x:CGFloat,_ y:CGFloat,_ r:CGFloat,_ dark:Int,_ light:Int){
+            let h=111-y
+            func p(_ dx:CGFloat,_ dy:CGFloat)->CGPoint{CGPoint(x:x+dx*r,y:y+dy*h)}
+            polygon([p(-1,1),p(-0.41,0.42),p(-0.32,0.39),p(0,0),p(0.23,0.20),p(0.32,0.32),p(1,1)],NSColor(hex:dark))
+            polygon([p(0,0),p(0.23,0.20),p(0.32,0.32),p(1,1),p(0.41,0.68),p(0.47,0.81),p(0.12,0.41)],NSColor(hex:light))
+            polygon([p(-0.41,0.42),p(-0.32,0.39),p(0,0),p(0.23,0.20),p(0.48,0.49),p(0.23,0.33),p(0.28,0.48),p(0,0.18),p(-0.06,0.37),p(-0.14,0.28)],NSColor(hex:0xe4f8fc))
+        }
+        peak(55,49,110,0x314775,0x627da3);peak(333,39,116,0x334e7e,0x7297ba)
+        peak(423,53,112,0x314775,0x627da3);peak(168,38,107,0x253566,0x4f6599);peak(234,16,127,0x151e4a,0x47669a)
+        for i in 0...120{
+            let x=CGFloat(i*4),h=CGFloat(i*17%22)+max(0,abs(x-241)-110)*0.19
+            polygon([CGPoint(x:x-7,y:111),CGPoint(x:x,y:111-h),CGPoint(x:x+7,y:111)],NSColor(hex:0x0b1434))
+        }
+    }
 }

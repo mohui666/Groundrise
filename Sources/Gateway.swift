@@ -18,16 +18,16 @@ import Foundation
         if let profile {return profile}
         if !interactive,let lastError {throw Failure(lastError)}
         if process==nil {
-            do {try start(interactive)}
+            do {try start(interactive,executable:Self.helper)}
             catch{throw Failure("未能启动 GroundriseLink，请重新安装应用。")}
         }
         let config:Connection=try await withCheckedThrowingContinuation{cont in waiting.append(cont)}
         try Task.checkCancellation()
         return config
     }
-    private func start(_ interactive:Bool)throws{
+    private func start(_ interactive:Bool,executable:URL)throws{
         let p=Process(),input=Pipe(),output=Pipe()
-        p.executableURL=Self.helper
+        p.executableURL=executable
         p.arguments=[interactive ? "--authorize-session":"--serve"]
         p.standardInput=input;p.standardOutput=output
         try p.run()
@@ -57,12 +57,25 @@ import Foundation
         guard process===origin else{return}
         if event.channel.isEmpty {
             if event.kind == .profile,let info=try? JSONDecoder().decode(Profile.self,from:Data(event.body.utf8)) {
-                let c=Connection(endpoint:info.url,model:info.model,key:"")
+                guard Connection.supports(info.url) else{reset("请运行 groundrise setup 配置 OpenAI Realtime。");return}
+                let c=Connection(endpoint:Connection.standard,model:Connection.realtimeModel,key:"")
                 profile=c;needsLink=false;status="已连接";lastError=nil
                 let parked=waiting;waiting=[]
                 parked.forEach{$0.resume(returning:c)}
             }else{
                 let msg=event.body.isEmpty ? "无法开启模型连接。":event.body
+                // A local build can include the user's previously paired helper.
+                // It is never asked for a key. It can only open a Realtime channel.
+                let paired=Self.helper.deletingLastPathComponent().appendingPathComponent("GroundrisePaired")
+                if msg.contains("钥匙串未连接"),origin.executableURL==Self.helper,
+                   origin.arguments==["--serve"],FileManager.default.isExecutableFile(atPath:paired.path) {
+                    let old=stdin
+                    do{
+                        try start(false,executable:paired)
+                        writes.async{try? old?.close()}
+                        return
+                    }catch{}
+                }
                 reset(msg)
                 needsLink=msg.contains("钥匙串")
                 if needsLink {status="待授权";lastError=msg}
@@ -96,22 +109,4 @@ import Foundation
         }
     }
     func close(_ id:String){routes[id]=nil;send(LinkMessage(.close,id))}
-    func request(_ body:Packet)async throws->String{
-        _=try await connection()
-        let id=UUID().uuidString
-        let json=try JSONWire.encode(body)
-        return try await withTaskCancellationHandler{
-            try await withCheckedThrowingContinuation{continuation in
-                routes[id]={ [weak self] event in
-                    self?.routes[id]=nil
-                    if event.kind == .result{continuation.resume(returning:event.body)}
-                    else{continuation.resume(throwing:Failure(event.body))}
-                }
-                send(LinkMessage(.request,id,json))
-            }
-        }onCancel:{Task{@MainActor [weak self] in
-            self?.routes[id]?(LinkMessage(.error,id,"已停止。"))
-            self?.close(id)
-        }}
-    }
 }

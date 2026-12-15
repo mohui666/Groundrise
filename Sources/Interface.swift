@@ -161,6 +161,10 @@ struct SettingsView:View {
                 Picker("操作速度",selection:$s.speed){Text("慢速").tag(0);Text("平衡").tag(1);Text("快速").tag(2)}.pickerStyle(.segmented)
                 Picker("模型速度",selection:$s.fast){Text("默认").tag(false);Text("最快").tag(true)}.pickerStyle(.segmented)
                 if !s.practice {
+                    Picker("鼠标",selection:$s.systemPointer) {
+                        Text("独立指针").tag(false)
+                        Text("前台系统鼠标").tag(true)
+                    }.pickerStyle(.segmented)
                     Picker("共享范围",selection:$s.selected) {
                         Text("整个显示器").tag(WindowBinding?.none)
                         if let selected=s.selected,!windows.contains(selected) {
@@ -172,7 +176,7 @@ struct SettingsView:View {
                 }
                 Toggle("显示屏幕更新与模型接收帧数",isOn:$s.showRates)
                 TextField("自定义指令",text:$s.preference,prompt:Text("例如，用 Safari 浏览网页"),axis:.vertical).lineLimit(1...4)
-            } footer:{Text("默认直接执行。密码、验证码和系统授权由你接手。选定窗口后，其他应用可以继续使用。连按两次 Esc 随时停止。")}
+            } footer:{Text(s.systemPointer ? "本次使用系统鼠标，操作时请保持目标窗口在前台。连按两次 Esc 停止。" : "默认使用独立指针。密码、验证码和系统授权由你接手。连按两次 Esc 随时停止。")}
             Section("隐私与权限") {
                 row("display","屏幕录制",screen){if !CGRequestScreenCaptureAccess(){privacy("ScreenCapture")}}
                 row("cursorarrow.motionlines","辅助功能",access){_ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary);privacy("Accessibility")}

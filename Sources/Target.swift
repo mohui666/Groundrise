@@ -13,6 +13,35 @@ struct TargetProof {
 }
 
 enum Locator {
+    /// Resolve text that the model itself identified in the current frame.
+    /// Long headings are often split into separate lines or truncated by OCR.
+    /// An uncertain match leaves the model's coordinates untouched.
+    static func visibleText(_ query:String,in hits:[Hit],hint:CGPoint?)->Hit? {
+        let key=query.token
+        guard !key.isEmpty else{return nil}
+        let exact=hits.filter{$0.label.token==key}
+        func choose(_ list:[Hit])->Hit? {
+            if list.count==1{return list[0]}
+            guard let hint else{return nil}
+            let near=list.filter{$0.rect.insetBy(dx:-14,dy:-9).contains(hint)}
+            return near.count==1 ? near[0]:nil
+        }
+        if !exact.isEmpty {return choose(exact)}
+        func canonical(_ token:String)->String{
+            token.filter{$0.isLetter || $0.isNumber}
+        }
+        let title=canonical(key)
+        guard title.count>=5 else{return nil}
+        let tokens=hits.map{($0,canonical($0.label.token))}
+        let same=tokens.filter{$0.1==title}
+        if !same.isEmpty{return choose(same.map{$0.0})}
+        let partial=tokens.filter{(_,line) in
+            (title.count>=8 && line.hasPrefix(title)) ||
+            (line.count>=15 && title.hasPrefix(line))
+        }
+        guard let longest=partial.map({$0.1.count}).max() else{return nil}
+        return choose(partial.filter{min(title.count,$0.1.count)==min(title.count,longest)}.map{$0.0})
+    }
     static func resolve(_ query:String,frame:Frame,seen:[Hit],hint:CGPoint?=nil)async throws->Hit{
         let key=query.token
         let matches=seen.filter{$0.label.token==key}

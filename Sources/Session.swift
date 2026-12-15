@@ -47,6 +47,7 @@ struct RefreshObservation:Error {}
             capture.binding=selected
         }
     }
+    @Published var systemPointer=false {didSet{if oldValue != systemPointer {stop()}}}
     var targetApp:NSRunningApplication? {if let selected{return NSRunningApplication(processIdentifier:selected.pid)};return Desktop.front}
     var targetingBackground:Bool {selected.map{!$0.inFront} ?? false}
     var compact:Bool { !editing && (busy || listening) }
@@ -203,7 +204,7 @@ struct RefreshObservation:Error {}
             let hits:[Hit]
             if let seen {hits=seen}else{hits=try await labels(frame)}
             var resolved=[(GuideItem,Hit)]()
-            var guide=GuideContext.make(frame,hits:hits,practice:practice,album:album,panel:panel,pid:pid)
+            var guide=GuideContext.make(frame,hits:hits,practice:practice,album:album,panel:panel,pid:pid,binding:selected)
             for item in items {
                 try Task.checkCancellation()
                 let hint:CGPoint?
@@ -211,6 +212,8 @@ struct RefreshObservation:Error {}
                 if item.shape == .note {
                     let point=hint ?? frame.area.center
                     resolved.append((item,Hit(label:item.target,rect:CGRect(origin:point,size:CGSize(width:1,height:1)))))
+                } else if !practice,let hit=Locator.visibleText(item.target,in:hits,hint:hint) {
+                    resolved.append((item,hit))
                 } else if !practice,let ax=await VisibleControls.find(item.target,pid:pid,area:frame.area) {
                     guide.controls.append(ax.rect)
                     resolved.append((item,ax))
@@ -252,6 +255,9 @@ struct RefreshObservation:Error {}
                 guard prior.matches(f) else{throw RefreshObservation()}
                 target=prior.hit
             }
+            if target==nil && !practice,v != .drag,let seen {
+                target=Locator.visibleText(st.text,in:seen,hint:hint)
+            }
             if target==nil && !practice,let hint {
                 target=Hit(label:st.text,rect:CGRect(x:hint.x-1,y:hint.y-1,width:2,height:2),inferred:true)
                 if let x=st.endX,let y=st.endY {end=try f.location(x,y)}
@@ -275,7 +281,7 @@ struct RefreshObservation:Error {}
             if let target {
                 previous=target.label;lastReference=TargetProof(f,target)
                 if [.circle,.box,.arrow].contains(v) {
-                    let context=GuideContext.make(f,hits:discovered,practice:practice,album:album,panel:panel,pid:pid)
+                    let context=GuideContext.make(f,hits:discovered,practice:practice,album:album,panel:panel,pid:pid,binding:selected)
                     marks.mark(v,context.bounds(for:target),target.label,proof:lastReference,context:context);marked=true;message="";onAction?(st);return
                 }
             }
@@ -286,10 +292,10 @@ struct RefreshObservation:Error {}
         try Task.checkCancellation()
         clear()
         if let p {
-            if !practice,selected==nil,let bar=panel as? Bar,bar.frame.flipped.contains(p) {
+            if !practice,(selected==nil || systemPointer),let bar=panel as? Bar,bar.frame.flipped.contains(p) {
                 bar.position=p.x<f.area.midX ? 2:0;bar.adjust(self)
             }
-            if !targetingBackground {try await glide(to:p)}
+            if !systemPointer && !targetingBackground {try await glide(to:p)}
         }
         try await yieldForInput()
         let latest=try await frame()
@@ -299,16 +305,16 @@ struct RefreshObservation:Error {}
             if practice && CommandLine.arguments.contains("--self-test"){print("STALE",f.area,latest.area,FrameDelta.change(f.signature(around:p),latest.signature(around:p)))}
             throw RefreshObservation()
         }
-        if v == .move,let p{marks.pinPointer(p);onAction?(st);return}
+        if v == .move,!systemPointer,let p{marks.pinPointer(p);onAction?(st);return}
         let tick=capture.sequence
         if practice {
             guard v == .click,let p else {throw Failure("练习相册只支持单击按钮。")}
             try album.tap(CGPoint(x:p.x-f.area.minX,y:p.y-f.area.minY))
         } else {
             panel?.resignKey()
-            if selected==nil,let p,let panel,panel.frame.flipped.contains(p){throw Failure("浮窗挡住了目标，请把它拖到另一侧。")}
+            if (selected==nil || systemPointer),let p,let panel,panel.frame.flipped.contains(p){throw Failure("浮窗挡住了目标，请把它拖到另一侧。")}
             if v == .type || v == .key {try Desktop.verifyField(before,binding:selected,shortcut:v == .key)}
-            try await Desktop.execute(st,p,end,speed:speed,pid:pid,binding:selected,interrupted:{self.held})
+            try await Desktop.execute(st,p,end,speed:speed,pid:pid,binding:selected,systemPointer:systemPointer,halo:{self.marks.halo(at:$0,pressed:$1)},interrupted:{self.held})
         }
         if let end {lastPointer=end}
         forgetReference();onAction?(st)

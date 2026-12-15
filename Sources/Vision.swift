@@ -195,9 +195,8 @@ extension Frame {
 extension Frame {
     /// Passive observation only. Never turn a label into an action here.
     /// The model sees positions in the same coordinate system as its mouse.
-    func landmarks()async throws->String{
-        let hits=try await recognize()
-        let sorted=hits.filter{(1...18).contains($0.label.count)}.sorted { a,b in
+    func landmarks(_ hits:[Hit])->String{
+        let sorted=hits.filter{!$0.label.trim.isEmpty}.sorted { a,b in
             let row1=Int((a.rect.midY-area.minY)/16),row2=Int((b.rect.midY-area.minY)/16)
             return row1==row2 ? a.rect.midX<b.rect.midX:row1<row2
         }
@@ -207,7 +206,7 @@ extension Frame {
             let x=Int(((hit.rect.midX-area.minX)*1000/area.width).rounded())
             let y=Int(((hit.rect.midY-area.minY)*1000/area.height).rounded())
             guard cells.insert(y/40*32+x/44).inserted else{continue}
-            lines.append("\(x),\(y) "+String(reflecting:hit.label))
+            lines.append("\(x),\(y) "+String(reflecting:String(hit.label.prefix(88))))
             if lines.count>=55 {break}
         }
         return lines.joined(separator:" | ")

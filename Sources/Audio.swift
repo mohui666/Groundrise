@@ -163,7 +163,7 @@ final class AudioFormatBridge:@unchecked Sendable {
         stop()
         let g=generation
         try socket.connect(c,realtime:true,transcription:true)
-        let input:Packet=["format":["type":"audio/pcm","rate":24000] as Packet,"transcription":["model":"gpt-live-transcribe"],"turn_detection":NSNull()]
+        let input:Packet=["format":["type":"audio/pcm","rate":24000] as Packet,"transcription":["model":Connection.transcriptionModel],"turn_detection":NSNull()]
         let request:Packet=["type":"session.update","session":["type":"transcription","audio":["input":input]] as Packet]
         timeout=Task{[weak self] in
             try? await Task.sleep(for:.seconds(14))

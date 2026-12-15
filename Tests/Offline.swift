@@ -18,6 +18,23 @@ import AVFoundation
                 try expect(screen.contains(layout.card) && !layout.card.intersects(layout.target),"guide inside display")
             }}
         }
+        let headline=Hit(label:"Example project: edit the timeline for multiple clips",rect:CGRect(x:182,y:253,width:816,height:36))
+        let tab=Hit(label:"Example project…",rect:CGRect(x:190,y:52,width:160,height:20))
+        let ambiguous=Hit(label:"Open",rect:CGRect(x:190,y:340,width:70,height:20))
+        let other=Hit(label:"Open",rect:CGRect(x:190,y:435,width:70,height:20))
+        let words=[tab,headline,ambiguous,other]
+        try expect(Locator.visibleText("Example project： edit the timeline",in:words,hint:nil)?.rect==headline.rect,"unique visible heading")
+        try expect(Locator.visibleText("Example project: edit the timeline for multiple clips #8",in:words,hint:nil)?.rect==headline.rect,"heading split at line break")
+        try expect(Locator.visibleText("Open",in:words,hint:nil)==nil,"no default on duplicate text")
+        try expect(Locator.visibleText("Open",in:words,hint:other.rect.center)?.rect==other.rect,"coordinates distinguish duplicate text")
+        try expect(Locator.visibleText("unknown icon",in:words,hint:tab.rect.center)==nil,"unknown labels retain raw coordinates")
+        let window=CGRect(x:156,y:42,width:1090,height:680)
+        let headingLayout=GuideLayout.layout(for:headline.rect,size:CGSize(width:240,height:58),area:window,avoid:[],texts:words.map{$0.rect})
+        try expect(window.contains(headingLayout.card) && !headingLayout.card.intersects(headingLayout.target),"bound guide keeps the title visible")
+        try expect(hypot(headingLayout.start.x-headingLayout.tip.x,headingLayout.start.y-headingLayout.tip.y)<160,"short arrow to wide heading")
+        try expect(Connection.supports(URL(string:"https://api.openai.com/v1/responses")!),"read previous official metadata")
+        try expect(!Connection.supports(URL(string:"https://example.org/v1/responses")!),"reject unrelated stored host")
+        try expect(try Connection.channel("screen").scheme=="wss" && Connection.channel("speech").host=="api.openai.com","fixed Realtime channels")
         let guide=GuideItem(shape:.arrow,target:"目标一",caption:"先选中这个项目",x:870,y:60)
         let note=GuideItem(shape:.note,target:"",caption:"第二处提示",x:nil,y:nil)
         let args=String(decoding:try JSONEncoder().encode(GuideRequest(items:[guide,note],replace:true)),as:UTF8.self)
@@ -36,7 +53,7 @@ import AVFoundation
             sent.append(p)
             if p["type"] as? String=="session.update" {rt.wire.onPacket?(StreamEvent(["type":"session.updated"]))}
         }
-        try await rt.start(Connection(endpoint:Connection.standard,model:Connection.terra,key:"fixture"),instructions:"",fast:false)
+        try await rt.start(Connection(endpoint:Connection.standard,model:Connection.realtimeModel,key:"fixture"),instructions:"",fast:false)
         try expect(rt.ready,"realtime open")
         var partial=""
         rt.onDelta={partial=$0}
@@ -71,6 +88,8 @@ import AVFoundation
             context.setFillColor(gray:tone,alpha:1);context.fill(rect)
             return Frame(image:context.makeImage()!,area:rect)
         }
+        let page=Frame(image:make(0).image,area:window)
+        try expect(page.landmarks(words).contains("edit the timeline"),"long headings reach the model")
         var refresh=0,reopens=0
         rt.onRefresh={refresh+=1}
         rt.onLostTransport={reopens+=1}

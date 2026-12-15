@@ -90,7 +90,34 @@ final class Hotkey {
             }
             exit(0)
         }
-        if let first=args.first,["setup","login","connect","status","test","logout","help","--help"].contains(first){
+        if args==["status"] || args==["test"] {
+            let app=NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            Task { @MainActor in
+                do{
+                    let profile=try await Gateway.shared.connection()
+                    print(profile.endpoint.absoluteString+" · "+profile.model)
+                    if args==["test"] {
+                        let screen=Realtime()
+                        let speech=SpeechStream()
+                        defer{screen.close();speech.stop()}
+                        try await screen.start(profile,instructions:"",fast:false)
+                        print("Realtime 已连接")
+                        try await speech.start(profile)
+                        print("实时听写已连接 · "+Connection.transcriptionModel)
+                    }
+                    Gateway.shared.reset()
+                    exit(0)
+                }catch{
+                    Gateway.shared.reset()
+                    FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
+                    exit(1)
+                }
+            }
+            app.run()
+            return
+        }
+        if let first=args.first,["setup","login","connect","logout","help","--help"].contains(first){
             let child=Process();child.executableURL=Gateway.helper;child.arguments=args
             do {try child.run();child.waitUntilExit();exit(child.terminationStatus)}catch {exit(1)}
         }

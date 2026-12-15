@@ -62,18 +62,6 @@ import Speech
     func exercise(_ step:Step)async throws{try await s.run(step);try check(s.failure==nil,step.summary)}
     do {
         try await Task.sleep(for:.milliseconds(500))
-        if CommandLine.arguments.contains("--connect-live-check") {
-            guard CommandLine.arguments.contains("--realtime"),!CommandLine.arguments.contains("--model") else {throw Failure("请选择 Realtime 实测。")}
-            let alert=NSAlert()
-            alert.messageText="连接并实测 Realtime"
-            alert.informativeText="GroundriseLink 需要读取你已保存的 API Key。只用练习相册和合成中文语音，按 API 用量计费。\n\n若系统弹出钥匙串提示，请核对 GroundriseLink 和 Groundrise Responses API。选择「始终允许」可记住这个组件。"
-            alert.addButton(withTitle:"连接并实测")
-            alert.addButton(withTitle:"暂不连接")
-            NSApp.activate(ignoringOtherApps:true)
-            guard alert.runModal() == .alertFirstButtonReturn else{throw Failure("用户取消连接。")}
-            _=try await Gateway.shared.connection(interactive:true)
-            print("LINK ready")
-        }
         let conf=Realtime.config("",fast:false)["session"] as! Packet
         let tools=(conf["tools"] as! [Packet]).compactMap{$0["name"] as? String}
         try check(tools==["mouse","keyboard","screen_guide"],"three tools only")
@@ -133,12 +121,12 @@ import Speech
         try await verifyDispatch()
         s.stop()
         try check(!s.busy && !s.listening && !s.live.rt.active,"stop clears session")
-        try check(try Connection.url("https://example.org/v1").absoluteString=="https://example.org/v1/responses","Responses base URL")
-        try check((try? Connection.url("http://example.org/v1"))==nil,"reject plaintext")
-        try check((try? Connection.url("https://example.org/v1?key=x"))==nil,"reject URL key")
-        try check((try? Responses.text(Data(),401))==nil,"API 401")
-        try check((try? Responses.text(Data(),429))==nil,"API 429")
-        try check((try? Responses.text(Data(#"{"status":"incomplete","output_text":"partial"}"#.utf8),200))==nil,"incomplete response")
+        try check(try Connection.channel("screen").query=="model="+Realtime.model,"Realtime screen endpoint")
+        try check(try Connection.channel("speech").query=="intent=transcription","Realtime transcription endpoint")
+        try check((try? Connection.channel("unsupported"))==nil,"reject unknown channels")
+        try check(!Connection.supports(URL(string:"https://example.org/v1")!),"reject third party endpoint")
+        try check(!Connection.supports(URL(string:"wss://api.openai.com/v1/realtime?test=1")!),"reject user supplied parameters")
+        try check((try? Realtime.parse(["status":"incomplete","output":[]],partial:""))==nil,"incomplete response")
         s.stop();s.album.index=0;s.album.needsDisplay=true
         #if GR_VALIDATION
         if CommandLine.arguments.contains("--render") {try await Validation.render(s)}
