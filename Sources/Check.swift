@@ -25,7 +25,14 @@ import Speech
                 id+=1
                 let name="r"+String(id)
                 event(["type":"response.created","response":["id":name]])
-                let output:Packet=["type":"message","content":[["type":"output_text","text":"已收到"]]]
+                let output:Packet
+                if id==9 {
+                    output=["type":"function_call","call_id":"stale_"+name,"name":"mouse","arguments":#"{"action":"click","text":"收藏"}"#]
+                }else if id==6 || id==7 || id==10 {
+                    output=["type":"function_call","call_id":"click_"+name,"name":"mouse","arguments":#"{"action":"click","text":"下一张"}"#]
+                }else{
+                    output=["type":"message","content":[["type":"output_text","text":"已收到"]]]
+                }
                 event(["type":"response.done","response":["id":name,"status":"completed","output":[output]] as Packet])
             default:break
             }
@@ -37,6 +44,20 @@ import Speech
             try check(s.failure==nil && requests.last?.hasSuffix(text)==true && s.message=="已收到" && s.album.index==0,"model receives "+text)
         }
         try check(requests.count==5 && id==5,"no local command interception")
+        s.submit("连续点两次下一张")
+        await s.complete()
+        try check(s.failure==nil && s.album.index==2 && id==8,"two identical mouse calls both reach the album")
+        s.album.index=0;s.album.favorites=[];s.album.needsDisplay=true
+        var refreshed=false
+        s.onStarted={step in
+            if step.text=="收藏" {s.album.favorites=[0];s.album.needsDisplay=true}
+        }
+        s.live.trace={if $0=="frame.reobserve" {refreshed=true}}
+        s.submit("如果画面变化，请继续看新画面")
+        await s.complete()
+        s.onStarted=nil;s.live.trace=nil
+        try check(refreshed && s.failure==nil && s.album.index==1 && s.album.favorites==Set([0]) && id==11,"stale click skipped and new screen handled in the same task")
+        s.album.index=0;s.album.favorites=[];s.album.needsDisplay=true
     }
     func exercise(_ step:Step)async throws{try await s.run(step);try check(s.failure==nil,step.summary)}
     do {
@@ -56,7 +77,6 @@ import Speech
         let conf=Realtime.config("",fast:false)["session"] as! Packet
         let tools=(conf["tools"] as! [Packet]).compactMap{$0["name"] as? String}
         try check(tools==["mouse","keyboard","screen_guide"],"three tools only")
-        try check(Step(.click,"发送").sensitive && Step(.key,"return").sensitive,"review")
         try check((try Keyboard.parse("⌘⇧S")).0==1,"shortcut")
         let duplicate=Hit(label:"同名",rect:.zero)
         try check((try? Hit.choose("同名",in:[duplicate,duplicate]))==nil,"ambiguous target")
@@ -111,9 +131,8 @@ import Speech
         s.clear()
         try await exercise(Step(.click,"上一张"))
         try await verifyDispatch()
-        let review=Task{try await s.confirm("test")}
-        try await Task.sleep(for:.milliseconds(90));s.stop()
-        try check((try? await review.value)==nil,"stop pending approval")
+        s.stop()
+        try check(!s.busy && !s.listening && !s.live.rt.active,"stop clears session")
         try check(try Connection.url("https://example.org/v1").absoluteString=="https://example.org/v1/responses","Responses base URL")
         try check((try? Connection.url("http://example.org/v1"))==nil,"reject plaintext")
         try check((try? Connection.url("https://example.org/v1?key=x"))==nil,"reject URL key")

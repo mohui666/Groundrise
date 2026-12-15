@@ -25,7 +25,7 @@ import Carbon.HIToolbox
     func adjust(_ s:Session){
         var h:CGFloat=s.compact || s.practice ? 105:72
         var w:CGFloat=s.compact ? (s.transcript.isEmpty && s.statusLine.isEmpty ? 296:460) : s.draft.count>18 || s.busy || s.listening ? 472:366
-        if s.allowLiveAudio || !s.pending.isEmpty {h+=176;w=max(w,414)}
+        if s.allowLiveAudio {h+=176;w=max(w,414)}
         else if !s.message.isEmpty {h+=s.message.count>46 ? 122:78;w=max(w,440)}
         if s.showRates && s.liveMode && (s.busy || s.listening){h+=32;w=max(w,344)}
         if s.practice {h+=236;w=516}

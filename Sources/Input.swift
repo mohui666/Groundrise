@@ -25,24 +25,27 @@ enum Keyboard {
     static let tag:Int64=0x47525345
     static var front:NSRunningApplication? {NSWorkspace.shared.frontmostApplication}
     static var onRoute:((String)->Void)?
-    static func focusedElement() -> AXUIElement? {
+    static func focusedElement(_ binding:WindowBinding?=nil) -> AXUIElement? {
         var obj:CFTypeRef?
-        guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(),kAXFocusedUIElementAttribute as CFString,&obj) == .success,let obj,CFGetTypeID(obj)==AXUIElementGetTypeID() else {return nil}
+        let root=binding.map{AXUIElementCreateApplication($0.pid)} ?? AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(root,0.12)
+        guard AXUIElementCopyAttributeValue(root,kAXFocusedUIElementAttribute as CFString,&obj) == .success,let obj,CFGetTypeID(obj)==AXUIElementGetTypeID() else {return nil}
         return (obj as! AXUIElement)
     }
-    static func verifyField(_ previous:AXUIElement?) throws {
-        guard let previous,let field=focusedElement(),CFEqual(previous,field) else{throw Failure("输入焦点不明确或已改变。请重新选中输入框。")}
-        var value:CFTypeRef?
-        AXUIElementCopyAttributeValue(field,kAXSubroleAttribute as CFString,&value)
-        if (value as? String)==(kAXSecureTextFieldSubrole as String) {throw Failure("密码栏请手动输入。")}
+    static func verifyField(_ previous:AXUIElement?,binding:WindowBinding?=nil,shortcut:Bool=false) throws {
+        if shortcut && previous==nil && focusedElement(binding)==nil{return}
+        guard let previous,let field=focusedElement(binding),CFEqual(previous,field) else{throw Failure("输入焦点不明确或已改变。请重新选中输入框。")}
+        try PrivateInput.check(field)
     }
-    static func execute(_ step:Step,_ p:CGPoint?,_ end:CGPoint?,speed:Int,pid:pid_t,interrupted:()->Bool) async throws {
+    static func execute(_ step:Step,_ p:CGPoint?,_ end:CGPoint?,speed:Int,pid:pid_t,binding:WindowBinding?=nil,interrupted:()->Bool) async throws {
         func check() throws {
             try Task.checkCancellation()
             if interrupted(){throw Failure("你已接管键鼠，操作已中止。")}
-            guard AXIsProcessTrusted(),front?.processIdentifier==pid,pid != getpid() else {throw Failure("前台应用或辅助功能权限已改变。")}
+            if let binding{try binding.requireAvailable(key:step.action == .type || step.action == .key)}
+            guard AXIsProcessTrusted(),(binding?.pid ?? front?.processIdentifier)==pid,pid != getpid() else {throw Failure("前台应用或辅助功能权限已改变。")}
         }
         try check()
+        try PrivateInput.check(focusedElement(binding))
         let source=CGEventSource(stateID:.privateState)
         func key(_ e:CGEvent?)throws{guard let e else{throw Failure("无法创建按键事件。")};e.setIntegerValueField(.eventSourceUserData,value:tag);e.postToPid(pid)}
         switch step.action {
@@ -50,7 +53,7 @@ enum Keyboard {
             let d=step.text
             guard ["up","down","left","right"].contains(d) else {throw Failure("未知滚动方向。")}
             guard let p else{throw Failure("请指定滚动区域。")}
-            let dest=try AssistiveInput.target(pid:pid,at:p)
+            let dest=try AssistiveInput.target(pid:pid,at:p,binding:binding)
             if try AssistiveInput.scroll(dest,direction:d) {onRoute?("AXScroll");return}
             guard dest.window != 0 else{throw Failure("无法在此区域独立滚动。")}
             onRoute?("direct.scroll")
@@ -61,15 +64,14 @@ enum Keyboard {
             }
         case .type:
             guard step.text.count<=4000 else {throw Failure("一次最多输入 4000 个字符。")}
-            let field=focusedElement()
+            let field=focusedElement(binding)
             var index=step.text.startIndex
             while index != step.text.endIndex {
-                try check();try verifyField(field)
+                try check();try verifyField(field,binding:binding)
                 let next=step.text.index(index,offsetBy:[1,4,10][speed],limitedBy:step.text.endIndex) ?? step.text.endIndex
                 let fragment=String(step.text[index..<next]);index=next
-                if let field,try AssistiveInput.replaceSelection(fragment,in:field){
-                    onRoute?("AXSelectedText");try await Task.sleep(for:.milliseconds([52,14,5][speed]));continue
-                }
+                // A successful AXSelectedText write can update only the visible
+                // string. Deliver real edit events so the host updates its model.
                 let chars=Array(fragment.utf16)
                 onRoute?("direct.text")
                 for down in [true,false] {
@@ -85,12 +87,13 @@ enum Keyboard {
             let (code,flags)=try Keyboard.parse(step.text)
             for down in [true,false] {
                 let e=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:down)
-                e?.flags=down ? flags:[];try key(e)
+                e?.flags=flags;try key(e)
             }
         case .move:return
         case .click,.right,.double,.drag:
             guard var point=p else { throw Failure("没有操作目标。") }
-            let dest=try AssistiveInput.target(pid:pid,at:point)
+            let dest=try AssistiveInput.target(pid:pid,at:point,binding:binding)
+            try PrivateInput.check(dest.element)
             if try AssistiveInput.press(dest,kind:step.action){onRoute?("AX."+step.action.rawValue);return}
             guard dest.window != 0 else {throw Failure("该控件不支持独立操作。")}
             if let end,!dest.frame.contains(end){throw Failure("跨窗口拖放需要手动完成，已保留你的鼠标位置。")}

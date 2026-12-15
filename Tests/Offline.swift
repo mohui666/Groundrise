@@ -27,7 +27,9 @@ import AVFoundation
         try expect((try? Realtime.parse(["status":"cancelled","output":[call]],partial:""))==nil,"cancelled action")
         try expect(!GuideItem(shape:.click,target:"x",caption:"",x:1,y:2).safe,"guide cannot mutate")
         try expect(!GuideItem(shape:.arrow,target:"x",caption:"",x:1120,y:2).safe,"invalid coordinates")
-        try expect(Safety.needsReview(Step(.click,"发送"),matched:nil,inApp:nil,model:true),"review")
+        try expect(PrivateInput.requiresHandoff(role:"AXTextField",subrole:"AXSecureTextField",labels:[]),"secure field handoff")
+        try expect(PrivateInput.requiresHandoff(role:"AXTextField",subrole:"",labels:["短信验证码"]),"temporary code handoff")
+        try expect(!PrivateInput.requiresHandoff(role:"AXTextField",subrole:"",labels:["搜索"]),"ordinary input")
         let rt=Realtime()
         var sent=[Packet]()
         rt.wire.simulated={p in
@@ -59,6 +61,40 @@ import AVFoundation
         try expect(try await b.value.action.action == .guide,"new action")
         rt.finishAction("ok")
         try expect(sent.contains{($0["item"] as? Packet)?["type"] as? String=="function_call_output"},"tool result")
+        rt.close()
+        // Reproduce an unacknowledged frame without sleeping or making API calls.
+        let actual=Connection(endpoint:Connection.standard,model:Realtime.model,key:"")
+        try await rt.start(actual,instructions:"",fast:false)
+        let context=CGContext(data:nil,width:80,height:50,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let rect=CGRect(x:0,y:0,width:80,height:50)
+        func make(_ tone:CGFloat)->Frame{
+            context.setFillColor(gray:tone,alpha:1);context.fill(rect)
+            return Frame(image:context.makeImage()!,area:rect)
+        }
+        var refresh=0,reopens=0
+        rt.onRefresh={refresh+=1}
+        rt.onLostTransport={reopens+=1}
+        func frameIDs()->[String]{sent.compactMap{msg in
+            guard let item=msg["item"] as? Packet,let content=item["content"] as? [Packet],content.first?["type"] as? String=="input_image" else{return nil}
+            return item["id"] as? String
+        }}
+        try await rt.feed(make(0),force:true)
+        let oldImage=frameIDs().last!
+        rt.expireFrame(oldImage)
+        try expect(rt.ready && refresh==1 && reopens==0,"one late receipt requests fresh pixels")
+        _=try await rt.synchronize(afterInput:false){make(1)}
+        let currentImage=frameIDs().last!
+        event(["type":"conversation.item.added","item":["id":oldImage]])
+        try expect(rt.receivedFrames==0 && currentImage != oldImage,"late receipt cannot acknowledge a newer frame")
+        event(["type":"conversation.item.added","item":["id":currentImage]])
+        try expect(rt.receivedFrames==1,"new screen acknowledged")
+        for tone in [0.25,0.60] {
+            try await rt.feed(make(tone),force:true)
+            rt.expireFrame(frameIDs().last!)
+        }
+        try expect(reopens==1 && !rt.ready,"stalled connection released")
+        try await rt.start(actual,instructions:"",fast:false)
+        try expect(rt.ready,"session can reconnect")
         rt.close()
         let stream=SpeechStream()
         var chunks=[String]()

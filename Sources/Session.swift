@@ -1,6 +1,10 @@
 import SwiftUI
 import AppKit
 
+/// Internal signal to ask the model for a new decision using a fresh image.
+/// It must not be presented as a terminal failure or replay a stale input.
+struct RefreshObservation:Error {}
+
 @MainActor final class Session:ObservableObject {
     @Published var draft=""
     @Published var liveMode=UserDefaults.standard.object(forKey:"liveMode") as? Bool ?? true {didSet{ UserDefaults.standard.set(liveMode,forKey:"liveMode") }}
@@ -19,14 +23,12 @@ import AppKit
     @Published var busy=false {didSet{resize?()}}
     @Published var listening=false {didSet{resize?()}}
     @Published var transcript="" {didSet{if oldValue.isEmpty != transcript.isEmpty {resize?()}}}
-    @Published var practice=false {didSet{resize?()}}
-    @Published var pending="" {didSet{resize?()}}
+    @Published var practice=false {didSet{if practice {selected=nil};resize?()}}
     @Published var editing=true {didSet{resize?()}}
     @Published var marked=false
     @Published var held=false
     @Published var speed=UserDefaults.standard.object(forKey:"speed") as? Int ?? 1 {didSet{UserDefaults.standard.set(speed,forKey:"speed")}}
     @Published var fast=UserDefaults.standard.bool(forKey:"fast") {didSet{UserDefaults.standard.set(fast,forKey:"fast")}}
-    @Published var review=UserDefaults.standard.bool(forKey:"review") {didSet{UserDefaults.standard.set(review,forKey:"review")}}
     @Published var preference=UserDefaults.standard.string(forKey:"preference") ?? "" {didSet{UserDefaults.standard.set(preference,forKey:"preference")}}
     @Published var shortcut=UserDefaults.standard.integer(forKey:"shortcut") {didSet{UserDefaults.standard.set(shortcut,forKey:"shortcut");bindKey?()}}
     var resize:(()->Void)?,hide:(()->Void)?,settings:(()->Void)?,bindKey:(()->Void)?,focus:(()->Void)?
@@ -36,9 +38,17 @@ import AppKit
     private var previous=""
     private var worker:Task<Void,Never>?
     private var serial=0
-    private var answer:CheckedContinuation<Bool,Never>?
     private var lastInput=Date.distantPast
     private var expiration:Task<Void,Never>?
+    @Published var selected:WindowBinding? {
+        didSet{
+            guard oldValue != selected else{return}
+            stop()
+            capture.binding=selected
+        }
+    }
+    var targetApp:NSRunningApplication? {if let selected{return NSRunningApplication(processIdentifier:selected.pid)};return Desktop.front}
+    var targetingBackground:Bool {selected.map{!$0.inFront} ?? false}
     var compact:Bool { !editing && (busy || listening) }
     var canSee:Bool {practice || CGPreflightScreenCaptureAccess()}
     var canAct:Bool {practice || AXIsProcessTrusted()}
@@ -64,7 +74,7 @@ import AppKit
         Task {do{_=try await Gateway.shared.connection(interactive:true);message="已连接，可以继续操作。"}catch{message=error.localizedDescription}}
     }
     func microphone(){
-        if listening {if !pending.isEmpty {approve(false)};mute();editing=true;focus?();return}
+        if listening {mute();editing=true;focus?();return}
         if liveMode && !UserDefaults.standard.bool(forKey:"liveVoiceConsent") {
             allowLiveAudio=true
             return
@@ -92,27 +102,18 @@ import AppKit
     func cancel(){
         live.interrupt()
         serial+=1;worker?.cancel();worker=nil;expiration?.cancel()
-        answer?.resume(returning:false);answer=nil;pending=""
         if !recording {capture.stop()};marks.hidePointer();busy=false;held=false;modelRunning=false;lastInput = .distantPast
     }
     func stop(){
         failure=nil;cancel();mute();live.close();lastPointer=nil;capture.stop();clear();allowLiveAudio=false;statusLine="";editing=true;message="";forgetReference();history=[];actionsTaken=[];userTurn="";interruptionContext=""
     }
     func takeover(){
-        guard busy,pending.isEmpty,!practice else{return}
+        guard busy,!practice,!targetingBackground else{return}
         lastInput=Date();held=true
     }
     func yieldForInput() async throws {
         while Date().timeIntervalSince(lastInput)<1.15 {try await Task.sleep(for:.milliseconds(80))}
         try Task.checkCancellation();held=false
-    }
-    func approve(_ ok:Bool) {let cont=answer;answer=nil;pending="";cont?.resume(returning:ok)}
-    func confirm(_ desc:String) async throws {
-        try Task.checkCancellation()
-        pending=desc
-        let ok=await withCheckedContinuation{answer=$0}
-        guard ok else{throw Failure("操作已取消。")}
-        try Task.checkCancellation()
     }
     func frame() async throws -> Frame {
         if practice{
@@ -123,7 +124,14 @@ import AppKit
             album.displayIfNeeded()
             return try album.capture()
         }
-        return try await capture.frame()
+        do {
+            try selected?.requireAvailable()
+            try PrivateInput.check(Desktop.focusedElement(selected))
+            return try await capture.frame()
+        }catch{
+            if error.localizedDescription == PrivateInput.message {live.fail(PrivateInput.message)}
+            throw error
+        }
     }
     func rememberInterrupted(){
         interruptionContext="上一条要求："+userTurn+"，已执行："+actionsTaken.joined(separator:"、")+"。用户随后打断了任务。"
@@ -186,8 +194,8 @@ import AppKit
             st.text=previous
         }
         let v=st.action
-        let pid=Desktop.front?.processIdentifier ?? -1
-        let fromModel=proposed != nil
+        let pid=targetApp?.processIdentifier ?? -1
+        if !practice {try selected?.requireAvailable()}
         onStarted?(st)
         switch v {
         case .guide:
@@ -214,7 +222,7 @@ import AppKit
             try Task.checkCancellation()
             let current=try await self.frame()
             try Task.checkCancellation()
-            guard (practice || Desktop.front?.processIdentifier==pid),resolved.allSatisfy({$0.0.shape == .note || frame.matches(current,at:$0.1.rect.center)}) else {throw Failure("目标位置已经变化，请重新标注。")}
+            guard (practice || targetApp?.processIdentifier==pid),resolved.allSatisfy({$0.0.shape == .note || frame.matches(current,at:$0.1.rect.center)}) else {throw RefreshObservation()}
             if st.replace != false {clear()}
             let base=marks.nextNumber
             let targets=resolved.map{guide.bounds(for:$0.1)}
@@ -241,8 +249,12 @@ import AppKit
             let hint:CGPoint?
             if let x=st.x,let y=st.y {hint=try f.location(x,y)}else{hint=nil}
             if let prior=numbered ?? (refer ? lastReference:nil) {
-                guard prior.matches(f) else{throw Failure("刚才标注的位置已经变化，请重新指定目标。")}
+                guard prior.matches(f) else{throw RefreshObservation()}
                 target=prior.hit
+            }
+            if target==nil && !practice,let hint {
+                target=Hit(label:st.text,rect:CGRect(x:hint.x-1,y:hint.y-1,width:2,height:2),inferred:true)
+                if let x=st.endX,let y=st.endY {end=try f.location(x,y)}
             }
             if target==nil && !practice && v != .drag {
                 target=await VisibleControls.find(st.text,pid:pid,area:f.area)
@@ -270,27 +282,22 @@ import AppKit
         }
         let p=target?.rect.center ?? (v == .scroll ? f.area.center : nil)
         guard v.mutates else {throw Failure("无法执行这个操作。")}
-        let before = !practice && [.type,.key].contains(v) ? Desktop.focusedElement() : nil
-        if !practice && v != .move && (review || Safety.needsReview(st,matched:target,inApp:Desktop.front?.bundleIdentifier,model:fromModel)) {
-            if let target {marks.mark(.box,target.rect,target.label,caption:"请核对这个位置");marked=true}
-            let app=Desktop.front?.localizedName ?? "当前应用"
-            defer {clear()}
-            try await confirm(app+"  ·  "+st.summary+(target.map{$0.label != st.text ? " → "+$0.label : ""} ?? ""))
-        }
+        let before = !practice && [.type,.key].contains(v) ? Desktop.focusedElement(selected) : nil
         try Task.checkCancellation()
         clear()
         if let p {
-            if !practice,let bar=panel as? Bar,bar.frame.flipped.contains(p) {
+            if !practice,selected==nil,let bar=panel as? Bar,bar.frame.flipped.contains(p) {
                 bar.position=p.x<f.area.midX ? 2:0;bar.adjust(self)
             }
-            try await glide(to:p)
+            if !targetingBackground {try await glide(to:p)}
         }
         try await yieldForInput()
         let latest=try await frame()
         try Task.checkCancellation()
-        guard f.matches(latest,at:p),end.map({f.matches(latest,at:$0)}) ?? true else {
+        let stableField = (v == .type || v == .key) && before != nil && f.area==latest.area
+        guard stableField || f.matches(latest,at:p),end.map({f.matches(latest,at:$0)}) ?? true else {
             if practice && CommandLine.arguments.contains("--self-test"){print("STALE",f.area,latest.area,FrameDelta.change(f.signature(around:p),latest.signature(around:p)))}
-            throw Failure("画面已经改变，已停止这一步。")
+            throw RefreshObservation()
         }
         if v == .move,let p{marks.pinPointer(p);onAction?(st);return}
         let tick=capture.sequence
@@ -299,13 +306,26 @@ import AppKit
             try album.tap(CGPoint(x:p.x-f.area.minX,y:p.y-f.area.minY))
         } else {
             panel?.resignKey()
-            if let p,let panel,panel.frame.flipped.contains(p){throw Failure("浮窗挡住了目标，请把它拖到另一侧。")}
-            if v == .type || v == .key {try Desktop.verifyField(before)}
-            try await Desktop.execute(st,p,end,speed:speed,pid:pid,interrupted:{self.held})
+            if selected==nil,let p,let panel,panel.frame.flipped.contains(p){throw Failure("浮窗挡住了目标，请把它拖到另一侧。")}
+            if v == .type || v == .key {try Desktop.verifyField(before,binding:selected,shortcut:v == .key)}
+            try await Desktop.execute(st,p,end,speed:speed,pid:pid,binding:selected,interrupted:{self.held})
         }
         if let end {lastPointer=end}
         forgetReference();onAction?(st)
         if practice {album.displayIfNeeded();await Task.yield()}else{try await settle(after:tick)}
+    }
+    func observeChange(from image:Frame)async throws{
+        let start=ProcessInfo.processInfo.systemUptime
+        let baseline=image.signature()
+        var tick=capture.sequence
+        repeat {
+            try await Task.sleep(for:.milliseconds(75))
+            if practice || capture.sequence != tick {
+                tick=capture.sequence
+                let updated=try await frame()
+                if FrameDelta.change(baseline,updated.signature())>0.009 {break}
+            }
+        }while ProcessInfo.processInfo.systemUptime-start<1.4
     }
     func settle(after tick:UInt64)async throws {
         let start=ProcessInfo.processInfo.systemUptime

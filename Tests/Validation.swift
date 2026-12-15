@@ -163,7 +163,7 @@ import ScreenCaptureKit
             defer{s.marks.showInValidation=false}
             let guide=GuideRequest(items:[
                 GuideItem(shape:.arrow,target:"检验左键",caption:"点这里检查单击是否生效。",x:nil,y:nil),
-                GuideItem(shape:.box,target:"提交练习",caption:"执行前会先让你确认。",x:nil,y:nil)
+                GuideItem(shape:.box,target:"提交练习",caption:"提交本次练习结果。",x:nil,y:nil)
             ],replace:true)
             try await s.run(try guide.step(),proposed:frame,seen:owned)
             try await Task.sleep(for:.milliseconds(340))
@@ -196,7 +196,7 @@ import ScreenCaptureKit
             send("focus");try await received("focus")
             try await Task.sleep(for:.milliseconds(240))
         }
-        func run(_ step:Step,review:Bool=false,reject:Bool=false,provided:[Hit]?=nil)async throws{
+        func run(_ step:Step,provided:[Hit]?=nil)async throws{
             guard frontSafe() else{throw Failure("窗口焦点改变，停止测试。")}
             let f=try await s.frame()
             try require(frontSafe() && f.area.contains(area),"fixture still active")
@@ -205,28 +205,12 @@ import ScreenCaptureKit
                 let h=try Hit.choose(q,in:provided ?? owned)
                 guard area.insetBy(dx:5,dy:5).contains(h.rect.center) else{throw Failure("测试点击越界。")}
             }
-            // This test build only approves hard-coded fixture input following
-            // a pid, title, coordinates and focus check. No model takes part.
-            let op=Task{try await s.run(step,proposed:f,seen:provided ?? owned)}
-            defer{op.cancel()}
-            if review || reject || s.review && step.action.mutates {
-                for _ in 0..<90 {
-                    if !s.pending.isEmpty {break}
-                    try await Task.sleep(for:.milliseconds(18))
-                }
-                guard frontSafe(),!s.pending.isEmpty,s.pending.contains(step.summary) else {s.approve(false);throw Failure("没有收到预期的确认请求 "+step.summary)}
-                s.approve(!reject)
-                if reject {
-                    try require((try? await op.value)==nil,"rejected action cancelled")
-                    return
-                }
-            }
-            try await op.value
+            try await s.run(step,proposed:f,seen:provided ?? owned)
             try await Task.sleep(for:.milliseconds(130))
         }
-        try await run(Step(.type,"测试内容 42"),review:true);try await received("typed")
+        try await run(Step(.type,"测试内容 42"));try await received("typed")
         try await run(Step(.key,"cmd+a"))
-        try await run(Step(.type,"测试完成"),review:true);try await received("replaced")
+        try await run(Step(.type,"测试完成"));try await received("replaced")
         try await run(Step(.arrow,"蓝色起点"))
         try require(s.marks.windows.count==1,"desktop arrow overlay")
         try await run(Step(.move,"蓝色起点"))
@@ -234,9 +218,9 @@ import ScreenCaptureKit
         let here=indicator.frame.flipped.origin
         try require(hypot(here.x+9-start.rect.midX,here.y+7-start.rect.midY)<4,"virtual pointer reaches label")
         try await run(Step(.click,button.label),provided:[button]);try await received("left")
-        try await run(Step(.double,"蓝色起点"),review:true);try await received("double")
-        try await run(Step(.right,"绿色终点"),review:true);try await received("right")
-        try await run(Step(.drag,"蓝色起点到绿色终点"),review:true);try await received("drag")
+        try await run(Step(.double,"蓝色起点"));try await received("double")
+        try await run(Step(.right,"绿色终点"));try await received("right")
+        try await run(Step(.drag,"蓝色起点到绿色终点"));try await received("drag")
         let middle=frame.area.center
         guard area.contains(middle),middle.y>area.maxY-275,middle.y<area.maxY-115 else {throw Failure("屏幕中心不在测试窗口滚动区域。")}
         for direction in ["down","up","left","right"]{
@@ -244,9 +228,7 @@ import ScreenCaptureKit
             try await received(["left","right"].contains(direction) ? direction+"Scroll":direction)
         }
         guard let review=await VisibleControls.find("提交练习",pid:pid,area:area) else{throw Failure("未定位到确认按钮。")}
-        try await run(Step(.click,review.label),reject:true,provided:[review])
-        try require(!results.events.contains("FIXTURE reviewed"),"no click on rejected action")
-        try await run(Step(.click,review.label),review:true,provided:[review]);try await received("reviewed")
+        try await run(Step(.click,review.label),provided:[review]);try await received("reviewed")
         try require(s.capture.sequence>=3,"continuous display updates")
         try require(routes.contains("AX.click"),"native AXPress")
         try require(checks>100 && maxDrift<1,"system pointer stayed in place")

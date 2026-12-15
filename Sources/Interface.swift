@@ -42,11 +42,10 @@ struct Strip:View {
     @FocusState var input:Bool
     private var title:String {
         if s.held{return "已让你接管"}
-        if !s.pending.isEmpty{return "等待确认"}
-        if !s.transcript.isEmpty{return s.transcript}
         if !s.statusLine.isEmpty{return String(s.statusLine.prefix(32))}
         if s.connectionLabel=="连接中"{return "正在连接"}
-        if s.busy{return s.modelRunning ? "正在思考" : "正在操作"}
+        if s.busy{return s.modelRunning ? "正在查看画面" : "正在操作"}
+        if !s.transcript.isEmpty{return "正在听你说"}
         return "正在聆听"
     }
     func icon(_ name:String,_ hint:String,_ action:@escaping ()->Void)->some View {
@@ -118,12 +117,6 @@ struct Strip:View {
                     Text("实时模式会把麦克风声音和变化的屏幕画面发送到 OpenAI，按 API 用量计费。可随时点停止，或连按两次 Esc。").font(.system(size:13)).fixedSize(horizontal:false,vertical:true)
                     HStack{Button("取消"){s.allowLiveAudio=false};Spacer();Button("本机听写"){s.liveMode=false;s.enableMicrophone()};Button("开始共享"){UserDefaults.standard.set(true,forKey:"liveVoiceConsent");s.enableMicrophone()}.buttonStyle(.borderedProminent)}
                 }.padding(16).frame(width:370).background(.regularMaterial,in:RoundedRectangle(cornerRadius:19))
-            }else if !s.pending.isEmpty {
-                VStack(alignment:.leading,spacing:10){
-                    Text("允许这一步？").font(.headline)
-                    ScrollView{Text(s.pending).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)}.frame(maxHeight:58)
-                    HStack {Spacer();Button("取消"){s.approve(false)};Button("允许一次"){s.approve(true)}.buttonStyle(.borderedProminent)}
-                }.padding(16).frame(width:368).background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
             } else if !s.message.isEmpty {
                 HStack(alignment:.top,spacing:8) {
                     ScrollView {Text(s.message).font(.system(size:14)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)}.frame(height:s.message.count>46 ? 84 : 40)
@@ -146,6 +139,7 @@ struct SettingsView:View {
     @State private var access=false
     @State private var audio=false
     @State private var speech=false
+    @State private var windows=[WindowBinding]()
     let refresh=Timer.publish(every:1,on:.main,in:.common).autoconnect()
     func update(){
         screen=CGPreflightScreenCaptureAccess();access=AXIsProcessTrusted()
@@ -166,10 +160,19 @@ struct SettingsView:View {
                 Picker("唤起或收起",selection:$s.shortcut){ForEach(0..<Hotkey.names.count,id:\.self){i in Text(Hotkey.names[i]).tag(i)}}
                 Picker("操作速度",selection:$s.speed){Text("慢速").tag(0);Text("平衡").tag(1);Text("快速").tag(2)}.pickerStyle(.segmented)
                 Picker("模型速度",selection:$s.fast){Text("默认").tag(false);Text("最快").tag(true)}.pickerStyle(.segmented)
-                Toggle("每一步都先确认",isOn:$s.review)
+                if !s.practice {
+                    Picker("共享范围",selection:$s.selected) {
+                        Text("整个显示器").tag(WindowBinding?.none)
+                        if let selected=s.selected,!windows.contains(selected) {
+                            Text("原窗口不可用").tag(Optional(selected))
+                        }
+                        ForEach(windows){w in Text(w.title).lineLimit(1).tag(Optional(w))}
+                    }
+                    Button("刷新窗口列表"){windows=WindowBinding.visible()}
+                }
                 Toggle("显示屏幕更新与模型接收帧数",isOn:$s.showRates)
                 TextField("自定义指令",text:$s.preference,prompt:Text("例如，用 Safari 浏览网页"),axis:.vertical).lineLimit(1...4)
-            } footer:{Text("最快模式减少推理与图像开销。输入、拖动、敏感操作及不确定的点击需要确认。")}
+            } footer:{Text("默认直接执行。密码、验证码和系统授权由你接手。选定窗口后，其他应用可以继续使用。连按两次 Esc 随时停止。")}
             Section("隐私与权限") {
                 row("display","屏幕录制",screen){if !CGRequestScreenCaptureAccess(){privacy("ScreenCapture")}}
                 row("cursorarrow.motionlines","辅助功能",access){_ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary);privacy("Accessibility")}
@@ -181,6 +184,6 @@ struct SettingsView:View {
                 if gateway.needsLink {Button("连接钥匙串"){s.link()}}
                 HStack {Button(s.practice ? "返回桌面":"打开练习相册"){s.stop();s.practice.toggle();NSApp.keyWindow?.close();s.focus?()};Spacer();Button("完成"){NSApp.keyWindow?.close();s.focus?()}.keyboardShortcut(.defaultAction)}
             } footer:{Text(s.liveMode ? "⌘D 切换输入，连按两次 Esc 停止。实时共享向 OpenAI 发送声音、指令及变化的画面。" : "本机转写语音。转写文字、打字请求和变化的画面发给 Realtime。")}
-        }.formStyle(.grouped).frame(width:480,height:min(744,(NSScreen.main?.visibleFrame.height ?? 810)-60)).onAppear{update()}.onReceive(refresh){_ in update()}
+        }.formStyle(.grouped).frame(width:480,height:min(744,(NSScreen.main?.visibleFrame.height ?? 810)-60)).onAppear{update();windows=WindowBinding.visible()}.onReceive(refresh){_ in update()}
     }
 }

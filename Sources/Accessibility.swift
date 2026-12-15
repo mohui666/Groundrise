@@ -51,7 +51,7 @@ import ApplicationServices
         var result=DarwinBoolean(false)
         return AXUIElementIsAttributeSettable(element,key as CFString,&result) == .success && result.boolValue
     }
-    static func target(pid:pid_t,at point:CGPoint)throws->Destination {
+    static func target(pid:pid_t,at point:CGPoint,binding:WindowBinding?=nil)throws->Destination {
         guard pid>0,pid != getpid(),let windows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],0) as? [[String:Any]] else {throw Failure("无法确定目标窗口。")}
         let app=AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app,0.15)
@@ -61,6 +61,11 @@ import ApplicationServices
             var owner:pid_t=0
             guard AXUIElementGetPid(element,&owner) == .success,owner==pid else{throw Failure("目标所属应用已变化，已停止。")}
             if attr(element,kAXEnabledAttribute) as? Bool == false{throw Failure("此控件当前不可用。")}
+        }
+        if let binding {
+            try binding.requireAvailable()
+            guard binding.pid==pid,binding.bounds.contains(point) else{throw Failure("位置超出锁定的窗口。")}
+            return Destination(pid:pid,window:binding.id,frame:binding.bounds,element:binding.isKeyWindow() ? element:nil)
         }
         for entry in windows {
             guard let bounds=entry[kCGWindowBounds as String] as? NSDictionary,let rect=CGRect(dictionaryRepresentation:bounds),
@@ -83,7 +88,7 @@ import ApplicationServices
         switch result{
         case .success:return true
         case .actionUnsupported,.notImplemented:return false
-        default:throw Failure("辅助功能没有确认操作结果，已停止，避免重复执行。")
+        default:throw Failure("辅助功能未返回结果，请查看当前画面。")
         }
     }
     static func press(_ dest:Destination,kind:Verb)throws->Bool {
@@ -122,14 +127,6 @@ import ApplicationServices
             if role(current)==kAXWindowRole {break}
             next=related(current,kAXParentAttribute)
         }
-        return false
-    }
-    static func replaceSelection(_ string:String,in element:AXUIElement)throws->Bool {
-        guard [kAXTextAreaRole,kAXTextFieldRole,kAXComboBoxRole].contains(role(element)),
-            writable(element,kAXSelectedTextAttribute) else{return false}
-        let result=AXUIElementSetAttributeValue(element,kAXSelectedTextAttribute as CFString,string as CFString)
-        if result == .success{return true}
-        if result == .cannotComplete {throw Failure("输入结果不确定，已停止，避免重复。")}
         return false
     }
 }

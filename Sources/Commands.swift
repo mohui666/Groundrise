@@ -36,10 +36,20 @@ struct Step: Codable, Equatable {
         if action == .guide,let items {return "标注 "+items.map{$0.target.isEmpty ? $0.caption:$0.target}.joined(separator:"、")}
         return "\(action.name) \(text)".trim
     }
-    var sensitive:Bool {
-        let s = text.lowercased()
-        return [.key,.type,.drag,.right,.double].contains(action) ||
-            ["支付","删除","发送","提交","确认","转账","清空","购买","共享","发布","允许","授权","安装","移除","抹掉","send","delete","checkout","pay","submit","buy","share","post","confirm","allow","trash"].contains { s.contains($0) }
+    /// User-visible progress is derived from the current operation. It should
+    /// not repeat dictated or typed content, even when the model quotes it.
+    var progress:String {
+        switch action{
+        case .guide:return (items?.count ?? 0)>1 ? "正在标出 \(items!.count) 处位置":"正在标出位置"
+        case .clear:return "正在清除标注"
+        case .click,.double,.right:return "正在点击控件"
+        case .move:return "正在指示位置"
+        case .drag:return "正在拖动"
+        case .scroll:return "正在滚动页面"
+        case .key:return "正在使用快捷键"
+        case .type:return "正在输入文字"
+        default:return "正在查看画面"
+        }
     }
 }
 

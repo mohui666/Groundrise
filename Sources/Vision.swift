@@ -108,6 +108,7 @@ final class VideoFeed:NSObject,SCStreamOutput,SCStreamDelegate,@unchecked Sendab
 }
 
 @MainActor final class Capture {
+    var binding:WindowBinding? {didSet{if oldValue != binding{stop()}}}
     private var stream:SCStream?
     private var feed=VideoFeed()
     private var area=CGRect.zero
@@ -132,15 +133,24 @@ final class VideoFeed:NSObject,SCStreamOutput,SCStreamDelegate,@unchecked Sendab
             let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
             guard epoch==id else{throw CancellationError()}
             try Task.checkCancellation()
+            let filter:SCContentFilter
+            if let binding {
+                try binding.requireAvailable()
+                guard let window=content.windows.first(where:{$0.windowID==binding.id && $0.owningApplication?.processID==binding.pid}) else{throw Failure("共享窗口不可用。")}
+                filter=SCContentFilter(desktopIndependentWindow:window)
+                area=window.frame
+            }else{
             let mouse=NSEvent.mouseLocation
             let screen=NSScreen.screens.first{$0.frame.contains(mouse)} ?? NSScreen.main
             let number=screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32
             guard let display=content.displays.first(where:{$0.displayID==number}) ?? content.displays.first else {throw Failure("未找到显示器。")}
             let own=content.applications.filter{$0.processID==getpid()}
-            let filter=SCContentFilter(display:display,excludingApplications:own,exceptingWindows:[])
+            filter=SCContentFilter(display:display,excludingApplications:own,exceptingWindows:[])
             filter.includeMenuBar=true
             area=CGDisplayBounds(display.displayID)
+            }
             let config=SCStreamConfiguration()
+            config.ignoreShadowsSingleWindow=true
             let scale=min(2,2400/max(area.width,area.height))
             config.width=Int(area.width*scale); config.height=Int(area.height*scale)
             config.minimumFrameInterval=CMTime(value:1,timescale:60)
@@ -179,5 +189,27 @@ extension Frame {
         guard let data=Self.encoder.jpegRepresentation(of:ci,colorSpace:CGColorSpaceCreateDeviceRGB(),options:[option:0.57]) else {throw Failure("画面压缩失败。")}
         if data.count>72000 && limit>710 {return try streamJPEG(limit:limit*0.75)}
         return data
+    }
+}
+
+extension Frame {
+    /// Passive observation only. Never turn a label into an action here.
+    /// The model sees positions in the same coordinate system as its mouse.
+    func landmarks()async throws->String{
+        let hits=try await recognize()
+        let sorted=hits.filter{(1...18).contains($0.label.count)}.sorted { a,b in
+            let row1=Int((a.rect.midY-area.minY)/16),row2=Int((b.rect.midY-area.minY)/16)
+            return row1==row2 ? a.rect.midX<b.rect.midX:row1<row2
+        }
+        var cells=Set<Int>()
+        var lines=[String]()
+        for hit in sorted {
+            let x=Int(((hit.rect.midX-area.minX)*1000/area.width).rounded())
+            let y=Int(((hit.rect.midY-area.minY)*1000/area.height).rounded())
+            guard cells.insert(y/40*32+x/44).inserted else{continue}
+            lines.append("\(x),\(y) "+String(reflecting:hit.label))
+            if lines.count>=55 {break}
+        }
+        return lines.joined(separator:" | ")
     }
 }

@@ -32,11 +32,29 @@ import AVFoundation
         s=session
         rt.onDelta={ [weak self] str in
             guard let self,self.s.busy else{return}
-            if self.typing || self.transcriptComplete || self.nativeAudio {self.s.message=str}
+            if str.hasPrefix("ANSWER ") {self.s.message=String(str.dropFirst(7))}
         }
         rt.onFailure={ [weak self] text in self?.fail(text) }
+        rt.onRefresh={ [weak self] in self?.lastSequence=0 }
+        rt.onLostTransport={ [weak self] in
+            guard let self else{return}
+            self.finishPump()
+            self.s.connectionLabel=""
+            guard self.s.listening,!self.s.busy else{return}
+            let version=self.sensorEpoch
+            Task { [weak self] in
+                guard let self,self.s.listening,self.sensorEpoch==version else{return}
+                do{
+                    try await self.connect()
+                    guard self.s.listening,self.sensorEpoch==version else{return}
+                    if self.nativeAudio {self.rt.setMicrophone(true)}
+                    self.startPump()
+                    if !self.heardText.isEmpty && !self.transcriptComplete {self.rt.pushHypothesis(self.heardText);self.kick()}
+                }catch{if self.sensorEpoch==version {self.fail(error.localizedDescription)}}
+            }
+        }
         rt.preview={ [weak self] step in
-            guard let self, self.s.busy, !self.s.held,!self.s.practice,self.s.pending.isEmpty,
+            guard let self, self.s.busy, !self.s.held,!self.s.practice,!self.s.targetingBackground,
                   step.action.targeted,let x=step.x,let y=step.y else{return}
             guard let a=self.currentArea else{return}
             let p=CGPoint(x:a.minX+a.width*CGFloat(x)/1000,y:a.minY+a.height*CGFloat(y)/1000)
@@ -75,7 +93,8 @@ import AVFoundation
     func connect()async throws {
         if rt.ready{return}
         s.connectionLabel="连接中"
-        try await rt.start(credentials(),instructions:s.preference,fast:s.fast)
+        let scope=s.selected==nil ? "":"Only one background window is shared. Use ordinary in-window controls. Prefer shortcuts to changing focus via uncertain clicks. Do not switch apps or create a new window."
+        try await rt.start(credentials(),instructions:s.preference+" "+scope,fast:s.fast)
         s.connectionLabel="实时"
     }
     func startVoice(){
@@ -139,7 +158,7 @@ import AVFoundation
     func activity(){
         guard s.listening else{return}
         keepAlive()
-        if s.busy || !s.pending.isEmpty {s.cancel()}
+        if s.busy {s.cancel()}
         speaking=true;transcriptComplete=false;heardText="";dispatched="";completedActions=[]
         s.transcript="";s.message="";s.statusLine="";s.editing=false
         s.marks.hidePointer();typing=false
@@ -214,43 +233,72 @@ import AVFoundation
         return true
     }
     func drive(goal:String?,context:String,partial:Bool,expected:Int)async throws{
-        var pendingGoal=goal,prior=""
+        var detail=context
+        while true {
+            do {
+                try await stepThrough(goal:goal,context:detail,partial:partial,expected:expected)
+                return
+            } catch is LostTransport {
+                try Task.checkCancellation()
+                guard !nativeAudio || goal != nil else{throw Failure("音频连接中断，请再说一次。")}
+                s.statusLine="正在恢复连接"
+                try await connect()
+                try Task.checkCancellation()
+                startPump()
+                if partial {rt.pushHypothesis(heardText)}
+                detail="恢复会话。下列输入可能已经生效，请先观察新画面，核对结果后再继续。已发出的操作："+completedActions.suffix(8).joined(separator:"、")+"。"+context
+                trace?("transport.resumed")
+            }
+        }
+    }
+    private func stepThrough(goal:String?,context:String,partial:Bool,expected:Int)async throws{
+        var pendingGoal=goal,prior="",observations=0
         var explanation=context
-        for _ in 0..<24 {
+        while true {
             try Task.checkCancellation()
             try await s.yieldForInput()
-            let pid=Desktop.front?.processIdentifier
-            let f=try await s.frame()
+            let pid=s.targetApp?.processIdentifier
+            s.statusLine=prior.isEmpty ? "正在查看画面":"正在确认页面变化"
+            let f=try await rt.synchronize(afterInput:!prior.isEmpty && observations==0){try await s.frame()}
             currentArea=f.area
-            try await rt.sync(f)
             if partial && revision != expected{return}
             s.modelRunning=true
+            if !s.practice && (!partial || !prior.isEmpty) {
+                if let map=try? await f.landmarks(),!map.isEmpty {rt.observe(map)}
+                try Task.checkCancellation()
+            }
             let result=try await rt.beginTurn(pendingGoal,context:explanation)
             pendingGoal=nil;explanation=""
             try Task.checkCancellation()
             s.modelRunning=false;s.marks.hidePointer()
             let step=result.action
-            if !s.practice && pid != Desktop.front?.processIdentifier{
+            if !s.practice && pid != s.targetApp?.processIdentifier{
                 rt.finishAction("Foreground changed. No action taken.")
-                throw Failure("前台应用已切换，已让你接管。")
+                if s.selected != nil || s.held {throw Failure("已让你接管。")}
+                continue
             }
             if step.action == .done {
-                if !partial {s.message=step.text}
+                if partial{return}
+                let message=step.text.trim
+                if message=="HANDOFF" {fail(PrivateInput.message);return}
+                if message=="WAIT" || message=="…" || message=="..." {
+                    observations+=1
+                    s.message=""
+                    try await s.observeChange(from:f)
+                    continue
+                }
+                s.message=message.hasPrefix("ANSWER ") ? String(message.dropFirst(7)):message
                 return
             }
             if partial {
                 let reversible:[Verb]=[.guide,.move,.scroll,.clear,.style]
-                if !reversible.contains(step.action) || step.sensitive || revision != expected && !heardText.token.hasPrefix(dispatched.token) {
+                if !reversible.contains(step.action) || revision != expected && !heardText.token.hasPrefix(dispatched.token) {
                     rt.finishAction("Not applied. Await further input.");return
                 }
             }
-            if !prior.isEmpty && prior==step.summary && step.action != .scroll{
-                rt.finishAction("Blocked repeated action.")
-                throw Failure("界面没有进展，已暂停重复操作。")
-            }
-            if partial && completedActions.contains(step.summary){rt.finishAction("Already applied.");return}
             prior=step.summary
-            s.statusLine=step.summary
+            observations=0
+            s.statusLine=step.progress
             s.message=""
             do {
                 try await s.run(step,proposed:f)
@@ -258,16 +306,25 @@ import AVFoundation
                 if typing {s.record(step)}
                 completedActions.append(step.summary)
                 if completedActions.count>25{completedActions.removeFirst()}
-                rt.finishAction("Applied: "+step.summary+". Use the latest visible screen for the next step.")
+                rt.finishAction("Input dispatched: "+step.summary+". Its effect is unverified. Check the next image, use WAIT while loading, then continue.")
                 trace?("action."+step.action.rawValue)
+            }catch is RefreshObservation {
+                try Task.checkCancellation()
+                s.marks.hidePointer()
+                s.forgetReference()
+                s.message=""
+                s.statusLine="正在查看画面"
+                rt.finishAction("The screen changed before dispatch. No input occurred. Use the newest screen to choose your next action for the original goal.")
+                trace?("frame.reobserve")
+                continue
             }catch {
                 rt.finishAction("Not applied. "+error.localizedDescription)
+                if error.localizedDescription == PrivateInput.message {fail(PrivateInput.message)}
                 throw error
             }
             s.statusLine=""
             if partial || [.guide,.circle,.arrow,.box,.note,.clear,.style,.move].contains(step.action) {return}
         }
-        throw Failure("连续操作达到上限，请确认是否继续。")
     }
     func startPump(){
         guard pump==nil else{return}
@@ -278,7 +335,7 @@ import AVFoundation
             var base=self.s.capture.sequence
             while !Task.isCancelled,self.sensorEpoch==epoch,self.liveData {
                 let now=ProcessInfo.processInfo.systemUptime
-                if !self.s.held && self.s.pending.isEmpty && (self.s.practice || self.lastSequence==0 || self.lastSequence != self.s.capture.sequence){
+                if !self.s.held && (self.s.practice || self.lastSequence==0 || self.lastSequence != self.s.capture.sequence){
                     do {
                         let f=try await self.s.frame()
                         try Task.checkCancellation()

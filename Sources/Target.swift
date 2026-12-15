@@ -90,22 +90,26 @@ enum VisibleControls {
     }
 }
 
-enum Safety {
-    static let consequential=["支付","付款","结账","下单","删除","发送","提交","确认","转账","清空","购买","共享","发布","允许","授权","安装","移除","抹掉","退出","关闭","注销","更改密码","密码","分享","同意","永久","覆盖","移到废纸篓","打赏","send","delete","checkout","pay","submit","buy","share","post","confirm","allow","trash","erase","signout","purchase","publish","remove","grant","replace","password","accept","install","permanent","transfer","empty","subscribe","discard"]
-    static func needsReview(_ st:Step,matched:Hit?,inApp:String?,model:Bool)->Bool{
-        let text=st.text.token
-        let target=matched?.label.token ?? ""
-        if st.action == .scroll || st.action == .move{return false}
-        if ["com.apple.Terminal","com.googlecode.iterm2","com.apple.ScriptEditor2","com.apple.systempreferences","com.apple.keychainaccess","com.apple.Passwords"].contains(inApp ?? ""){return true}
-        if st.action == .key {
-            let benign=["cmd+f","cmd+l","cmd+t","cmd+n","cmd+a","cmd+c","cmd+tab","cmd+z","cmd+shift+z","tab","esc","up","down","left","right","pageup","pagedown","home","end","⌘f","⌘n","⌘a","⌘c","⌘l","⌘t"]
-            return !benign.contains(text)
+/// Only metadata from text controls is inspected. Never read an entered secret.
+enum PrivateInput {
+    static let message="请你完成验证。已停止共享。"
+    static func requiresHandoff(role:String,subrole:String,labels:[String])->Bool {
+        if subrole==kAXSecureTextFieldSubrole || role==kAXSecureTextFieldSubrole {return true}
+        guard [kAXTextFieldRole,kAXTextAreaRole,kAXComboBoxRole].contains(role) else{return false}
+        let hints=["验证码","动态口令","一次性密码","登录密码","支付密码","解锁密码","安全码","one-timecode","onetimecode","verificationcode","securitycode","passcode","password","2facode","otpcode"]
+        return labels.contains{label in
+            let key=label.token
+            return ["pin","otp","密码","密钥","apikey"].contains(key) || hints.contains(where:key.contains)
         }
-        if [.type,.drag,.double,.right].contains(st.action){return true}
-        if consequential.contains(where:{text.contains($0) || target.contains($0)}){return true}
-        if st.action == .click{
-            if target.isEmpty || target != text || matched?.inferred==true{return true}
+    }
+    @MainActor static func check(_ field:AXUIElement?)throws{
+        guard let field else{return}
+        let role=AssistiveInput.role(field)
+        guard [kAXTextFieldRole,kAXTextAreaRole,kAXComboBoxRole,kAXSecureTextFieldSubrole].contains(role) else{return}
+        let sub=AssistiveInput.attr(field,kAXSubroleAttribute) as? String ?? ""
+        let labels=[kAXTitleAttribute,kAXDescriptionAttribute,kAXPlaceholderValueAttribute,kAXIdentifierAttribute].compactMap{
+            AssistiveInput.attr(field,$0) as? String
         }
-        return false
+        if requiresHandoff(role:role,subrole:sub,labels:labels) {throw Failure(message)}
     }
 }
