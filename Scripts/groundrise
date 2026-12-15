@@ -1,0 +1,5 @@
+#!/bin/zsh
+set -eu
+app="$HOME/Applications/Groundrise.app"
+if [[ "${1:-open}" == open ]]; then exec /usr/bin/open "$app"; fi
+exec "$app/Contents/MacOS/Groundrise" "$@"
