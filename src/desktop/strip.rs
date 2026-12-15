@@ -129,7 +129,7 @@ impl Desktop {
             right -= 30.;
         }
         let mic = pos2(right, y);
-        if icon_button(ui, "mic", center(mic, 28., 30.), "语音输入").clicked() {
+        if icon_button(ui, "mic", center(mic, 28., 30.), self.voice_hint()).clicked() {
             self.listen(ui.ctx());
         }
         if self.app.engine.status.listening {
@@ -171,20 +171,25 @@ impl Desktop {
                 entry.request_focus();
                 self.focus = false;
             }
-            if entry.changed() && self.app.engine.active() {
-                let r = self.app.cancel();
-                self.report(r);
-            }
             if entry.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 self.submit(ui.ctx());
             }
         });
     }
+    fn voice_hint(&self) -> &'static str {
+        if self.app.engine.executing() && self.app.engine.status.listening {
+            "执行中忽略新语音，连按两次 Esc 停止任务"
+        } else if self.app.engine.status.listening {
+            "停止聆听"
+        } else {
+            "语音输入"
+        }
+    }
     fn summary(&mut self, ui: &mut Ui, cx: f32) {
         let y = 81.;
         let p = ui.painter().clone();
         let text = if self.app.engine.waiting() {
-            "已让你接管"
+            "等你操作完继续"
         } else if !self.app.engine.status.summary.is_empty() {
             &self.app.engine.status.summary
         } else if self.app.engine.status.busy {
@@ -203,7 +208,14 @@ impl Desktop {
         } else {
             microphone(&p, mic, W);
         }
-        if icon_button(ui, "summary_voice", center(mic, 28., 28.), "语音输入").clicked() {
+        if icon_button(
+            ui,
+            "summary_voice",
+            center(mic, 28., 28.),
+            self.voice_hint(),
+        )
+        .clicked()
+        {
             self.listen(ui.ctx());
         }
         if icon_button(ui, "summary_stop", center(end, 28., 28.), "停止  Esc Esc").clicked() {

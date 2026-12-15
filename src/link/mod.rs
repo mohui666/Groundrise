@@ -69,14 +69,14 @@ async fn serve(access: vault::Access) -> Result<()> {
                         let (copy,key,events)=(id.clone(),key.clone(),out.clone());
                         let task=tokio::spawn(async move{
                             if let Err(e)=socket::run(key,copy.clone(),cmd.body,rx,events.clone()).await{
-                                drop(events.send(Packet::new(Kind::Error,copy,e.to_string())).await);
+                                drop(events.send(Packet::new(socket::error_kind(&e),copy,e.to_string())).await);
                             }
                         });
                         sockets.insert(id,(tx,task));
                     }
                     Kind::Send=>{
                         if let Some((tx,_))=sockets.get(&id)&&tx.try_send(cmd.body).is_err(){
-                            emit(&Packet::new(Kind::Error,id,"实时连接已断开。"))?;
+                            emit(&Packet::new(Kind::Network,id,"实时连接已断开。"))?;
                         }
                     }
                     Kind::Close=>if let Some((_,task))=sockets.remove(&id){task.abort();},

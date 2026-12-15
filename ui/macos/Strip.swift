@@ -42,7 +42,7 @@ struct Strip: View {
   @FocusState var input: Bool
   private var a: Appearance { s.appearance }
   private var title: String {
-    if s.held { return "已让你接管" }
+    if s.held { return "等你操作完继续" }
     if !s.statusLine.isEmpty { return String(s.statusLine.prefix(26)) }
     return s.busy ? "正在查看画面" : "正在聆听"
   }
@@ -81,7 +81,9 @@ struct Strip: View {
         }
       }.frame(width: 23, height: 25).contentShape(Rectangle()).animation(
         .linear(duration: 0.08), value: s.audioLevel)
-    }.buttonStyle(.plain).help("停止聆听  ⌘D").accessibilityLabel("停止聆听")
+    }.buttonStyle(.plain)
+      .help(s.busy ? "执行中忽略新语音，连按两次 Esc 停止任务" : "停止聆听  ⌘D")
+      .accessibilityLabel("停止聆听")
   }
   var field: some View {
     HStack(spacing: 4) {
@@ -91,7 +93,6 @@ struct Strip: View {
           x: (1 - a.text) * 10
         )
         .onSubmit { s.submit(s.draft) }
-        .onChange(of: s.draft) { _, new in if !new.isEmpty && s.busy { s.cancel() } }
       if s.marked { icon("eraser", "清除标注") { s.clear() } }
       if !s.draft.trim.isEmpty {
         icon("arrow.up.circle.fill", "执行") { s.submit(s.draft) }.foregroundStyle(Color.orange)

@@ -75,7 +75,8 @@ pub fn config(platform: Platform, instructions: &str, pace: Pace) -> Value {
     let guide = json!({
         "name":"screen_guide","type":"function",
         "description":"Place up to 6 click-through arrows, circles, boxes or notes on visible elements. Use for guidance or teaching, not actions. x,y are the target center on the latest image (0–1000). Empty items + replace clears the overlay.",
-        "parameters":{"type":"object","required":["items","replace"],"additionalProperties":false,"properties":{
+        "parameters":{"type":"object","required":["items","replace","completesRequest"],"additionalProperties":false,"properties":{
+            "completesRequest":{"type":"boolean","description":"True only if displaying or clearing these annotations fulfills the ENTIRE user request. False during any ongoing task, navigation or delay."},
             "replace":{"type":"boolean","description":"True unless the user asked to add to existing annotations."},
             "items":{"type":"array","items":{"type":"object","required":["shape","target","caption","x","y"],"additionalProperties":false,"properties":{
                 "shape":{"type":"string","enum":["arrow","circle","box","note"]},
@@ -86,8 +87,8 @@ pub fn config(platform: Platform, instructions: &str, pace: Pace) -> Value {
         }}
     });
     let input = json!({"format":{"type":"audio/pcm","rate":24000},"turn_detection":{
-        "type":"server_vad","prefix_padding_ms":300,"silence_duration_ms":420,"interrupt_response":true,"create_response":false
-    },"noise_reduction":{"type":"near_field"}});
+        "type":"server_vad","prefix_padding_ms":300,"silence_duration_ms":420,"interrupt_response":false,"create_response":false
+    },"noise_reduction":{"type":"far_field"}});
     let prefs = instructions.chars().take(800).collect::<String>();
     json!({"type":"session.update","session":{
         "type":"realtime","instructions":format!("{system}\nUser preferences: {prefs}"),
@@ -98,7 +99,8 @@ pub fn config(platform: Platform, instructions: &str, pace: Pace) -> Value {
 
 pub fn speech_config() -> Value {
     json!({"type":"session.update","session":{"type":"transcription","audio":{"input":{
-        "format":{"type":"audio/pcm","rate":24000},"transcription":{"model":TRANSCRIBE},"turn_detection":null
+        "format":{"type":"audio/pcm","rate":24000},"transcription":{"model":TRANSCRIBE},"turn_detection":null,
+        "noise_reduction":{"type":"far_field"}
     }}}})
 }
 pub fn audio(pcm: &[u8]) -> Value {
@@ -125,13 +127,20 @@ pub fn output(id: &str, result: &str) -> Value {
 pub enum Reply {
     Invoke { call: String, op: Operation },
     Answer(String),
+    Done(String),
+    Ask(String),
     Wait,
+    Ambient,
+    Unclassified,
     Handoff,
     Silent,
 }
 
 pub fn answer(text: &str) -> Option<&str> {
-    let s = text.trim_start().strip_prefix("ANSWER")?;
+    tagged(text, "ANSWER")
+}
+fn tagged<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let s = text.trim_start().strip_prefix(tag)?;
     let rest = s
         .strip_prefix(|c: char| c.is_whitespace() || c == '：' || c == ':')?
         .trim();
@@ -170,15 +179,37 @@ pub fn parse(response: &Value, partial: &str) -> Result<Reply> {
     } else {
         full.trim()
     };
-    ensure!(!text.is_empty(), "模型没有返回内容。");
-    Ok(
-        match text.trim_matches(|c| matches!(c, '。' | '!' | '！')) {
-            "HANDOFF" => Reply::Handoff,
-            "WAIT" => Reply::Wait,
-            "…" | "……" | "..." => Reply::Silent,
-            _ => Reply::Answer(answer(text).unwrap_or(text).chars().take(800).collect()),
+    if text.is_empty() {
+        return Ok(Reply::Silent);
+    }
+    if let Some(message) = tagged(text, "DONE") {
+        return Ok(Reply::Done(message.chars().take(800).collect()));
+    }
+    if let Some(message) = tagged(text, "ASK") {
+        return Ok(Reply::Ask(message.chars().take(800).collect()));
+    }
+    if tagged(text, "WAIT").is_some() {
+        return Ok(Reply::Wait);
+    }
+    Ok(match text.trim_end_matches(['。', '!', '！', '.']) {
+        "DONE" => Reply::Done(String::new()),
+        "HANDOFF" => Reply::Handoff,
+        "WAIT" => Reply::Wait,
+        "" | "…" | "……" => Reply::Silent,
+        "IGNORE" => Reply::Ambient,
+        _ => match answer(text) {
+            Some(s) => Reply::Answer(s.chars().take(800).collect()),
+            None => Reply::Unclassified,
         },
-    )
+    })
+}
+
+pub(super) fn transient(error: &Value) -> bool {
+    error["type"] == "server_error"
+        || matches!(
+            error["code"].as_str(),
+            Some("server_error" | "session_expired" | "conversation_already_has_active_response")
+        )
 }
 
 pub fn service_error(e: &Value) -> Option<&'static str> {

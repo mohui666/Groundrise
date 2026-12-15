@@ -132,6 +132,7 @@ fn guides_on_a_scaled_desktop() -> Result<()> {
         overlay::{Ink, Stage},
     };
     let guide = Guide {
+        completes_request: true,
         replace: true,
         items: [
             ("下一张", "切换到下一张照片"),

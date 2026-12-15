@@ -125,6 +125,12 @@ async fn connect(key: &str, channel: &str) -> Result<Socket> {
     {
         Ok((ws, _)) => Ok(ws),
         Err(SocketError::Http(r)) if r.status() == 401 => bail!("API Key 验证失败。"),
+        Err(SocketError::Http(r)) if r.status().is_server_error() => Err(std::io::Error::new(
+            std::io::ErrorKind::ConnectionRefused,
+            "实时服务暂时不可用。",
+        )
+        .into()),
+        Err(SocketError::Io(e)) => Err(e).context("实时连接未建立，请检查网络。"),
         Err(SocketError::Http(r)) => bail!("实时服务拒绝连接，HTTP {}。", r.status().as_u16()),
         Err(_) => bail!("实时连接未建立，请检查网络。"),
     }
@@ -177,6 +183,22 @@ pub async fn verify(key: &str) -> Result<()> {
     .await
     .context("连接测试超时。")?
 }
+/// A transient transport failure can be retried without retrying rejected
+/// credentials, billing errors, or a TLS configuration error.
+pub(super) fn error_kind(error: &anyhow::Error) -> Kind {
+    if error.is::<tokio::time::error::Elapsed>()
+        || error.is::<std::io::Error>()
+        || matches!(
+            error.downcast_ref::<SocketError>(),
+            Some(SocketError::Io(_))
+        )
+    {
+        Kind::Network
+    } else {
+        Kind::Error
+    }
+}
+
 pub async fn run(
     key: Arc<Secret>,
     channel: String,

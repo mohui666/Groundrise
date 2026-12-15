@@ -26,7 +26,6 @@ impl Engine {
             return Ok(());
         }
         self.status.listening = true;
-        self.last_activity = self.now;
         self.status.message.clear();
         self.voice = Voice::default();
         self.connect()?;
@@ -61,8 +60,64 @@ impl Engine {
         self.voice.ready = false;
         self.flush_audio()
     }
+    /// When idle the mic stays armed locally. Don't upload the screen for
+    /// silence or background noise.
+    pub fn wants_screen(&self) -> bool {
+        self.status.busy
+            || (self.status.listening
+                && (self.voice.started
+                    || self.voice.gate.active()
+                    || self.voice.finishing.is_some()))
+    }
+
+    pub(super) fn reset_utterance(&mut self) -> Result<()> {
+        let pending = self.voice.gate.active() || self.voice.finishing.is_some();
+        self.voice.gate.reset_segment();
+        self.voice.latest = None;
+        self.voice.sent.clear();
+        self.voice.finishing = None;
+        self.voice.backlog.clear();
+        self.voice.pre_roll.clear();
+        self.voice.started = false;
+        while let Some(old) = self.voice.history.pop_front() {
+            if self.status.connected {
+                self.send(protocol::remove(&old))?;
+            }
+        }
+        if pending && self.status.listening {
+            if self.status.speech_direct {
+                self.screen.discard_audio();
+                if self.status.connected {
+                    self.send(json!({"type":"input_audio_buffer.clear"}))?;
+                }
+            } else if let Some(p) = self.speech.close() {
+                // A final transcript can arrive after the user typed a new
+                // command. A fresh lane makes every old packet unambiguous.
+                self.emit(p);
+                self.voice.ready = false;
+                self.start_speech()?;
+            }
+        }
+        Ok(())
+    }
+
+    // A final utterance can be queued behind an advisory preview. Protect it
+    // from a second speaker even before the full request has gone out.
+    pub(super) fn voice_locked(&self) -> bool {
+        self.executing()
+            || self
+                .voice
+                .latest
+                .as_ref()
+                .is_some_and(|p| p.complete && !self.voice.sent.starts_with("[final] "))
+    }
+
     pub fn audio(&mut self, block: Audio) -> Result<()> {
-        if !self.status.listening || block.bytes.is_empty() {
+        if !self.status.listening
+            || block.bytes.is_empty()
+            || self.voice_locked()
+            || self.voice.finishing.is_some()
+        {
             return Ok(());
         }
         self.status.level = (block.rms.sqrt() * 2.4)
@@ -78,27 +133,44 @@ impl Engine {
             self.voice.backlog.push_back(block);
             return Ok(());
         }
-        if self.status.speech_direct {
-            return self
-                .screen
-                .push(Group::Audio, protocol::audio(&block.bytes));
+        let was_open = self.voice.gate.active();
+        let event = self.voice.gate.accept(&block);
+        if !was_open && !event.start {
+            // Six 50 ms blocks retain soft word onsets. Nothing is sent until
+            // foreground speech is detected. The buffer never goes to disk.
+            if self.voice.pre_roll.len() >= 6 {
+                self.voice.pre_roll.pop_front();
+            }
+            self.voice.pre_roll.push_back(block);
+            return Ok(());
         }
-        self.speech
-            .push(Group::Audio, protocol::audio(&block.bytes))?;
-        let activity = self.voice.gate.accept(&block);
-        if activity.start {
-            self.voice_start()?;
+        let dest = if self.status.speech_direct {
+            &mut self.screen
+        } else {
+            &mut self.speech
+        };
+        if event.start {
+            for earlier in self.voice.pre_roll.drain(..) {
+                dest.push(Group::Audio, protocol::audio(&earlier.bytes))?;
+            }
         }
-        if activity.commit {
-            self.speech
-                .push(Group::Control, json!({"type":"input_audio_buffer.commit"}))?
-        }
-        if activity.clear {
-            self.speech
-                .push(Group::Control, json!({"type":"input_audio_buffer.clear"}))?
+        dest.push(Group::Audio, protocol::audio(&block.bytes))?;
+        if event.commit {
+            self.commit_audio()?;
         }
         Ok(())
     }
+
+    fn commit_audio(&mut self) -> Result<()> {
+        let dest = if self.status.speech_direct {
+            &mut self.screen
+        } else {
+            &mut self.speech
+        };
+        self.voice.finishing = Some(self.now + SECOND * 16);
+        dest.push(Group::Control, json!({"type":"input_audio_buffer.commit"}))
+    }
+
     pub(super) fn flush_audio(&mut self) -> Result<()> {
         if self.status.connected && (self.voice.ready || self.status.speech_direct) {
             while let Some(a) = self.voice.backlog.pop_front() {
@@ -108,18 +180,17 @@ impl Engine {
         Ok(())
     }
     pub fn flush_voice(&mut self) -> Result<()> {
-        if self.status.speech_direct {
-            self.send(json!({"type":"input_audio_buffer.commit"}))?
-        } else if self.voice.ready && self.voice.gate.flush() {
-            self.speech
-                .push(Group::Control, json!({"type":"input_audio_buffer.commit"}))?;
+        if !self.voice_locked() && self.voice.gate.flush() {
+            self.commit_audio()?;
         }
         Ok(())
     }
     pub(super) fn voice_start(&mut self) -> Result<()> {
-        self.last_activity = self.now;
-        self.interrupt()?;
+        if self.status.busy {
+            self.interrupt()?;
+        }
         self.completed.clear();
+        self.action_started = false;
         self.goal.clear();
         self.voice.started = true;
         self.voice.latest = None;
@@ -128,10 +199,9 @@ impl Engine {
         Ok(())
     }
     pub fn phrase(&mut self, mut phrase: Phrase) -> Result<()> {
-        if !self.status.listening {
+        if !self.status.listening || self.voice_locked() {
             return Ok(());
         }
-        self.last_activity = self.now;
         phrase.text = phrase.text.trim().chars().take(6000).collect();
         if phrase.text.is_empty() {
             if phrase.complete {
@@ -139,7 +209,7 @@ impl Engine {
             }
             return Ok(());
         }
-        if self.voice.latest.as_ref() == Some(&phrase) {
+        if !phrase.complete && self.voice.latest.as_ref() == Some(&phrase) {
             return Ok(());
         }
         if !self.voice.started {

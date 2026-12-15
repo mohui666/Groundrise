@@ -1,9 +1,11 @@
 //! Single-owner Realtime state machine. Inject time and packets for deterministic
 //! tests. Device I/O, view rendering and credential storage are external to it.
+mod continuity;
+mod response;
 mod voice;
 use super::{
-    actions::{HANDOFF, Operation, Step, Verb},
-    protocol::{self, Pace, Platform, Reply},
+    actions::{Operation, Step},
+    protocol::{self, Pace, Platform},
     sight::Observation,
     speech::{Audio, Gate, Phrase, Transcript},
     transport::{Demand, Expiry, Flow, Group, Kind, Lane, Packet},
@@ -72,11 +74,14 @@ struct Turn {
     intent: Intent,
     not_before: Duration,
     after: Option<u64>,
+    watch: Option<continuity::Watch>,
 }
 #[derive(Default)]
 struct Voice {
     transcript: Transcript,
     gate: Gate,
+    pre_roll: VecDeque<Audio>,
+    finishing: Option<Duration>,
     backlog: VecDeque<Audio>,
     ready: bool,
     started: bool,
@@ -96,9 +101,11 @@ pub struct Engine {
     voice: Voice,
     counter: u64,
     connection_deadline: Option<Duration>,
+    reconnect_at: Option<Duration>,
     speech_deadline: Option<Duration>,
     idle_since: Duration,
-    last_activity: Duration,
+    wait_round: u8,
+    action_started: bool,
     last_inference: Option<Duration>,
     latest: Option<Observation>,
     map: Option<String>,
@@ -126,7 +133,7 @@ impl Engine {
         self.status.busy || self.status.listening
     }
     pub fn connecting(&self) -> bool {
-        self.connection_deadline.is_some()
+        self.connection_deadline.is_some() || self.reconnect_at.is_some()
     }
     pub fn waiting(&self) -> bool {
         self.status.busy && self.now < self.held_until
@@ -137,10 +144,11 @@ impl Engine {
     pub fn requires_frame(&self) -> bool {
         self.active()
             && (self.latest.is_none()
-                || self
-                    .request
-                    .as_ref()
-                    .is_some_and(|job| job.after.is_some() && self.now >= job.not_before))
+                || self.request.as_ref().is_some_and(|job| {
+                    job.after.is_some()
+                        && self.now >= job.not_before
+                        && self.latest.as_ref().map(|f| f.sequence) == job.after
+                }))
     }
     pub fn accepting(&self, ticket: u64) -> bool {
         self.pending.as_ref().is_some_and(|p| p.ticket == ticket) && !self.waiting()
@@ -172,6 +180,7 @@ impl Engine {
         self.pending = None;
     }
     fn connect(&mut self) -> Result<()> {
+        self.reconnect_at = None;
         if !self.screen.channel.is_empty() {
             return Ok(());
         }
@@ -202,11 +211,10 @@ impl Engine {
     pub fn submit(&mut self, text: &str) -> Result<()> {
         ensure!(!text.trim().is_empty(), "请输入任务。");
         self.interrupt()?;
-        self.voice.latest = None;
-        self.voice.started = false;
-        self.voice.sent.clear();
+        self.reset_utterance()?;
         self.status.message.clear();
-        self.last_activity = self.now;
+        self.wait_round = 0;
+        self.action_started = false;
         self.completed.clear();
         self.goal = text.trim().to_owned();
         self.consecutive_disconnects = 0;
@@ -220,6 +228,11 @@ impl Engine {
             Start::Next(delay) => (delay, true),
         };
         self.status.busy = true;
+        if intent == Intent::Complete {
+            self.status.level = 0.;
+            self.voice.pre_roll.clear();
+            self.voice.backlog.clear();
+        }
         self.status.summary = if !self.status.connected {
             "正在连接"
         } else if after {
@@ -238,15 +251,17 @@ impl Engine {
             intent,
             not_before: self.now + delay,
             after,
+            watch: None,
         });
     }
     fn finish_turn(&mut self) {
         self.status.busy = false;
+        self.wait_round = 0;
         self.status.summary.clear();
         self.idle_since = self.now;
         self.request = None;
         self.effects.push_back(Effect::Preview(None));
-        if !self.status.listening {
+        if !self.status.listening || self.voice.latest.as_ref().is_none_or(|p| p.complete) {
             self.latest = None;
             self.flow.release();
         }
@@ -278,11 +293,17 @@ impl Engine {
             return Ok(());
         }
         self.held_until = self.now + Duration::from_millis(1150);
-        if self.pending.is_some() {
-            self.interrupt()?;
+        if let Some(action) = self.pending.take() {
+            // Yield the contested input, not the task. An event may already
+            // have reached the foreground window, so observe before retrying.
+            self.send(protocol::output(
+                &action.id,
+                "User is interacting. Verify the new state before taking another step.",
+            ))?;
+            self.effects.push_back(Effect::Invalidate);
             self.schedule(
                 Some(self.with_history(&self.goal)),
-                Intent::Complete,
+                action.intent,
                 Start::Next(Duration::ZERO),
             );
         }
@@ -320,15 +341,16 @@ impl Engine {
         Ok(())
     }
     fn advance(&mut self) -> Result<()> {
-        if !self.status.connected || !self.active() || self.waiting() {
+        if !self.status.connected || !self.wants_screen() || self.waiting() {
             return Ok(());
         }
         let Some(frame) = self.latest.clone() else {
             return Ok(());
         };
-        let ready = self.request.as_ref().is_some_and(|r| {
-            self.now >= r.not_before && r.after != Some(frame.sequence) && self.cancelled.is_none()
-        });
+        let ready = self
+            .request
+            .as_ref()
+            .is_some_and(|r| self.cancelled.is_none() && r.ready(self.now, &frame));
         if self.request.is_some() && !ready {
             return Ok(());
         }
@@ -365,7 +387,9 @@ impl Engine {
             let id = self.id();
             self.send(protocol::message(&id, &text))?;
         }
-        self.status.summary = "正在查看画面".to_owned();
+        if job.watch.is_none() {
+            self.status.summary = "正在查看画面".to_owned();
+        }
         self.last_inference = Some(self.now);
         self.response = Some(Response {
             id: None,
@@ -386,27 +410,26 @@ impl Engine {
             return Ok(());
         }
         ensure!(
-            self.consecutive_disconnects < 2,
+            self.consecutive_disconnects < 2 || self.resumable(),
             "实时连接中断，请检查网络。"
         );
-        self.consecutive_disconnects += 1;
+        let attempt = self.consecutive_disconnects;
+        self.consecutive_disconnects = attempt.saturating_add(1);
         self.status.reconnects += 1;
-        let intent = self
-            .response
-            .as_ref()
-            .map(|r| r.intent)
-            .or_else(|| self.request.as_ref().map(|r| r.intent))
-            .or_else(|| self.pending.as_ref().map(|p| p.intent))
-            .unwrap_or(Intent::Complete);
+        let intent = self.current_intent();
         if let Some(action) = self.pending.take() {
             self.record(&action.op);
         }
         self.effects.push_back(Effect::Invalidate);
         self.close_screen();
-        self.connect()?;
+        if attempt == 0 {
+            self.connect()?;
+        } else {
+            self.reconnect_at = Some(self.now + SECOND * (1 << (attempt - 1).min(5)));
+        }
         if self.status.busy {
             let detail = format!(
-                "恢复会话。先观察当前画面，不要重放可能已生效的输入。{}",
+                "恢复会话。先观察当前画面，不要重放可能已生效的输入。若仍在启动、排队或加载，回复 WAIT。就绪后继续原任务，无需用户重说。{}",
                 self.with_history(&self.goal)
             );
             self.schedule(Some(detail), intent, Start::Next(Duration::ZERO));
@@ -418,7 +441,10 @@ impl Engine {
         if self.screen.channel.is_empty() {
             return Ok(());
         }
-        ensure!(self.status.connected, "未能连接 API，请在设置里检查密钥。");
+        ensure!(
+            self.status.connected || (self.resumable() && self.consecutive_disconnects > 0),
+            "未能连接 API，请在设置里检查密钥。"
+        );
         self.effects.push_back(Effect::Reconnect);
         if self.status.listening && !self.options.local_dictation {
             self.speech = Lane::default();
@@ -430,8 +456,16 @@ impl Engine {
     }
     pub fn tick(&mut self, now: Duration) -> Result<()> {
         self.now = now;
+        if self.voice.finishing.is_some_and(|until| now >= until) {
+            self.reset_utterance()?;
+            self.status.message = "没收到这句的转写，仍在聆听。".into();
+        }
+        if self.reconnect_at.is_some_and(|t| now >= t) {
+            self.connect()?;
+        }
         if self.connection_deadline.is_some_and(|t| now >= t) {
-            bail!("实时连接超时，请检查网络。")
+            ensure!(self.resumable(), "实时连接超时，请检查网络。");
+            self.reopen()?;
         }
         if self.speech_deadline.is_some_and(|t| now >= t) {
             self.direct_voice()?;
@@ -439,18 +473,12 @@ impl Engine {
         if self.status.connected {
             if !self.active() && now.saturating_sub(self.idle_since) >= SECOND * 90 {
                 self.close_screen();
-            } else if self.status.listening
-                && !self.status.busy
-                && now.saturating_sub(self.last_activity) >= SECOND * 180
-            {
-                self.stop("长时间没有说话，已停止共享和聆听。");
-                return Ok(());
             } else {
                 if self.cancelled.as_ref().is_some_and(|c| now >= c.deadline) {
                     self.reopen()?;
                 }
                 if self.response.as_ref().is_some_and(|r| now >= r.deadline) {
-                    bail!("实时模型响应超时，请重试。")
+                    self.reopen()?;
                 }
                 match self.flow.tick(now) {
                     Expiry::Healthy => {}
@@ -498,10 +526,10 @@ impl Engine {
                     self.emit(packet);
                 }
             }
-            Kind::Error => {
+            Kind::Network | Kind::Error => {
                 if speech {
                     self.direct_voice()?;
-                } else if self.status.connected {
+                } else if self.status.connected || (p.kind == Kind::Network && self.resumable()) {
                     self.reopen()?;
                 } else {
                     bail!("{}", p.body)
@@ -532,7 +560,14 @@ impl Engine {
                 }
             }
             _ => {
-                if let Some(phrase) = self.voice.transcript.accept(e) {
+                if !self.voice_locked()
+                    && (self.voice.gate.active() || self.voice.finishing.is_some())
+                    && let Some(phrase) = self.voice.transcript.accept(e)
+                {
+                    if phrase.complete {
+                        self.voice.finishing = None;
+                        self.voice.gate.flush();
+                    }
                     self.phrase(phrase)?;
                 }
                 self.status.partials = self.voice.transcript.increments;
@@ -553,6 +588,9 @@ impl Engine {
                 }
                 self.flush_audio()?;
             }
+            "error" if self.resumable() && protocol::transient(&e["error"]) => {
+                self.reopen()?;
+            }
             "error" => {
                 if let Some(reason) = protocol::service_error(e) {
                     bail!(reason)
@@ -566,15 +604,27 @@ impl Engine {
                     }
                     if ack.accepted {
                         self.status.received += 1;
-                        self.consecutive_disconnects = 0;
                     }
                 }
             }
-            "input_audio_buffer.speech_started" if self.status.speech_direct => {
-                self.voice_start()?
+            "input_audio_buffer.speech_started"
+                if self.status.speech_direct
+                    && !self.voice_locked()
+                    && (self.voice.gate.active() || self.voice.finishing.is_some()) =>
+            {
+                self.voice.started = true;
             }
-            "input_audio_buffer.committed" if self.status.speech_direct => {
+            "input_audio_buffer.committed"
+                if self.status.speech_direct
+                    && !self.voice_locked()
+                    && (self.voice.started || self.voice.finishing.is_some()) =>
+            {
                 self.voice.started = false;
+                self.voice.gate.flush();
+                self.voice.finishing = None;
+                self.goal.clear();
+                self.action_started = false;
+                self.completed.clear();
                 self.schedule(None, Intent::Complete, Start::Current);
             }
             "response.created" => {
@@ -607,6 +657,8 @@ impl Engine {
                         r.text.push_str(delta);
                     }
                     if r.intent == Intent::Complete
+                        && self.completed.is_empty()
+                        && self.wait_round == 0
                         && let Some(answer) = protocol::answer(&r.text)
                     {
                         self.status.message = answer.chars().take(800).collect();
@@ -627,138 +679,6 @@ impl Engine {
             }
             "response.done" => self.response_done(&e["response"])?,
             _ => {}
-        }
-        Ok(())
-    }
-    fn response_done(&mut self, body: &Value) -> Result<()> {
-        let Some(id) = body["id"].as_str() else {
-            return Ok(());
-        };
-        if self
-            .cancelled
-            .as_ref()
-            .is_some_and(|c| c.id.as_deref() == Some(id))
-        {
-            self.cancelled = None;
-            return Ok(());
-        }
-        if self.response.as_ref().and_then(|v| v.id.as_deref()) != Some(id) {
-            return Ok(());
-        }
-        let r = self.response.take().context("响应已经结束。")?;
-        self.effects.push_back(Effect::Preview(None));
-        if body["status"] == "cancelled" {
-            self.finish_turn();
-            return Ok(());
-        }
-        let reply = protocol::parse(body, &r.text)?;
-        match reply {
-            Reply::Invoke { call, op } => {
-                self.status.message.clear();
-                if r.intent == Intent::Preview && !op.can_preview() {
-                    self.send(protocol::output(
-                        &call,
-                        "Not applied. Await the complete instruction.",
-                    ))?;
-                    self.finish_turn();
-                } else if self.waiting() {
-                    self.send(protocol::output(
-                        &call,
-                        "User input. Recheck the next image.",
-                    ))?;
-                    self.schedule(None, r.intent, Start::Next(Duration::ZERO));
-                } else {
-                    let ticket = self.next();
-                    self.status.summary = op.progress().to_owned();
-                    self.pending = Some(Pending {
-                        ticket,
-                        id: call,
-                        op: op.clone(),
-                        intent: r.intent,
-                    });
-                    self.effects.push_back(Effect::Execute {
-                        ticket,
-                        op,
-                        frame: r.frame,
-                    });
-                }
-            }
-            _ if r.intent == Intent::Preview => self.finish_turn(),
-            Reply::Handoff => self.stop(HANDOFF),
-            Reply::Wait | Reply::Silent => self.schedule(
-                None,
-                Intent::Complete,
-                Start::Next(Duration::from_millis(340)),
-            ),
-            Reply::Answer(text) => {
-                self.status.message = text;
-                self.finish_turn();
-            }
-        }
-        Ok(())
-    }
-    fn record(&mut self, op: &Operation) {
-        if self.completed.len() >= 25 {
-            self.completed.pop_front();
-        }
-        self.completed.push_back(match op {
-            Operation::Input(s) => s.summary(),
-            Operation::Guide(g) => format!("已显示 {} 处标注", g.items.len()),
-        });
-    }
-    pub fn applied(&mut self, ticket: u64, result: Result<()>) -> Result<()> {
-        if !self.accepting(ticket) {
-            return Ok(());
-        }
-        let action = self.pending.take().context("操作已结束。")?;
-        let terminal = matches!(
-            &action.op,
-            Operation::Guide(_)
-                | Operation::Input(Step {
-                    action: Verb::Move,
-                    ..
-                })
-        );
-        match result {
-            Ok(()) => {
-                self.record(&action.op);
-                self.status.actions += 1;
-                let text = if matches!(&action.op, Operation::Guide(_)) {
-                    "Annotations displayed locally. They are excluded from screenshots."
-                } else {
-                    "Input dispatched. Effect unverified. Check the next image, use WAIT while loading, then continue."
-                };
-                self.send(protocol::output(&action.id, text))?;
-                if terminal || action.intent == Intent::Preview {
-                    self.finish_turn();
-                } else {
-                    self.schedule(
-                        None,
-                        Intent::Complete,
-                        Start::Next(Duration::from_millis(105)),
-                    );
-                }
-            }
-            Err(error) => {
-                let reason = error.to_string();
-                if reason == HANDOFF {
-                    self.stop(HANDOFF);
-                } else {
-                    self.send(protocol::output(
-                        &action.id,
-                        &format!("Not applied. {reason} Inspect the new screen and adjust."),
-                    ))?;
-                    if action.intent == Intent::Preview {
-                        self.finish_turn();
-                    } else {
-                        self.schedule(
-                            None,
-                            Intent::Complete,
-                            Start::Next(Duration::from_millis(165)),
-                        );
-                    }
-                }
-            }
         }
         Ok(())
     }

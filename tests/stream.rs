@@ -90,12 +90,8 @@ fn speech_resampling_vad_and_order() -> Result<()> {
         assert_eq!(audio.len(), 20);
         assert!(r.finish().is_none());
         let mut gate = Gate::default();
-        assert_eq!(audio.iter().filter(|a| gate.accept(a).start).count(), 1);
-        let silence = Audio::from_samples(&[0; BLOCK]);
-        for _ in 0..10 {
-            assert!(!gate.accept(&silence).commit);
-        }
-        assert!(gate.accept(&silence).commit);
+        // The resampler's constant DC fixture is loud, but it is not speech.
+        assert!(audio.iter().all(|block| !gate.accept(block).start));
         assert!(!gate.flush());
     }
     let mut t = Transcript::default();
@@ -288,3 +284,6 @@ fn moving_a_window_rebases_text_and_pointer_without_touching_capture() -> Result
     assert!(first.translated(Rect::new(0., 0., 1100., 540.)).is_none());
     Ok(())
 }
+
+#[path = "stream/continuity.rs"]
+mod continuity;

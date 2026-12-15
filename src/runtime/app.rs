@@ -127,6 +127,7 @@ pub struct App {
     start: Instant,
     link: Option<Gateway>,
     mic: Option<Microphone>,
+    resume_local: bool,
     screen: Option<Capture>,
     config: Option<Receiver<ConfigResult>>,
     work: Option<Work>,
@@ -168,6 +169,7 @@ impl Default for App {
             start: Instant::now(),
             link: None,
             mic: None,
+            resume_local: false,
             screen: None,
             config: None,
             work: None,
@@ -329,6 +331,7 @@ impl App {
         self.morph.editing = true;
         self.work = None;
         self.mic = None;
+        self.resume_local = false;
         self.screen = None;
         self.link = None;
         self.last_check = None;
@@ -388,6 +391,7 @@ impl App {
         self.engine.submit(text)
     }
     pub fn microphone(&mut self) -> Result<()> {
+        self.resume_local = false;
         if self.engine.status.listening {
             self.mic = None;
             return self.engine.mute();
@@ -421,7 +425,7 @@ impl App {
         Ok(())
     }
     fn sensor(&mut self) -> Result<()> {
-        if !self.engine.active() {
+        if !self.engine.wants_screen() {
             self.screen = None;
             self.total_frames = 0;
             self.last_check = None;
@@ -519,6 +523,7 @@ impl App {
         }
     }
     fn events(&mut self) -> Result<()> {
+        let was_busy = self.engine.executing();
         if let Some(link) = &self.link {
             for _ in 0..140 {
                 match link.events.try_recv() {
@@ -538,10 +543,25 @@ impl App {
                 }
             }
         }
+        // End an on-device recognizer while we act. Otherwise an utterance
+        // *begun* during a long wait can be delivered after the task finishes.
+        if !self.engine.status.listening {
+            self.resume_local = false;
+            return Ok(());
+        }
+        if self.settings.local && self.engine.executing() {
+            self.resume_local |= self.mic.take().is_some();
+            return Ok(());
+        }
+        if self.resume_local {
+            self.resume_local = false;
+            self.mic = Some(Microphone::start(Dictation::Local)?);
+        }
         if let Some(mic) = &self.mic {
             let mut restart = false;
             for msg in mic.events.try_iter().take(60) {
                 match msg {
+                    Sound::Pcm(_) | Sound::Text(_) if was_busy => continue,
                     Sound::Pcm(block) => self.engine.audio(block)?,
                     Sound::Text(phrase) => {
                         restart = phrase.complete;
@@ -550,12 +570,17 @@ impl App {
                             break;
                         }
                     }
+                    Sound::Failure(reason) if was_busy || self.engine.executing() => {
+                        self.engine.mute()?;
+                        self.engine.status.message = reason;
+                        break;
+                    }
                     Sound::Failure(reason) => bail!(reason),
                 }
             }
             if restart && self.engine.status.listening && self.settings.local {
                 self.mic = None;
-                self.mic = Some(Microphone::start(Dictation::Local)?);
+                self.resume_local = true;
             }
         }
         Ok(())
@@ -700,6 +725,7 @@ impl App {
             .collect();
             self.ink.apply(
                 &Guide {
+                    completes_request: true,
                     replace: true,
                     items,
                 },

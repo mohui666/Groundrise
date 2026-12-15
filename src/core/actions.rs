@@ -145,6 +145,9 @@ pub struct Mark {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Guide {
+    /// The model can finish a purely visual request on local render success.
+    #[serde(default, rename = "completesRequest")]
+    pub completes_request: bool,
     pub items: Vec<Mark>,
     pub replace: bool,
 }

@@ -14,6 +14,7 @@ pub enum Kind {
     Delivered,
     Event,
     Close,
+    Network,
     Error,
 }
 #[derive(Serialize, Deserialize)]

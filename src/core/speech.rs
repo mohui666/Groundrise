@@ -92,69 +92,9 @@ impl Resampler {
         Some(block)
     }
 }
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub struct Activity {
-    pub start: bool,
-    pub commit: bool,
-    pub clear: bool,
-}
-pub struct Gate {
-    floor: f32,
-    quiet: usize,
-    voiced: usize,
-    total: usize,
-    heard: bool,
-}
-impl Default for Gate {
-    fn default() -> Self {
-        Self {
-            floor: 0.0015,
-            quiet: 0,
-            voiced: 0,
-            total: 0,
-            heard: false,
-        }
-    }
-}
-impl Gate {
-    pub fn accept(&mut self, block: &Audio) -> Activity {
-        let mut signal = Activity::default();
-        let n = block.bytes.len() / 2;
-        self.total += n;
-        if block.rms > (self.floor * 3.7).clamp(0.005, 0.045) {
-            self.quiet = 0;
-            self.voiced += n;
-            if !self.heard && self.voiced >= 2160 {
-                signal.start = true;
-                self.heard = true
-            }
-        } else {
-            self.floor = self.floor * 0.96 + block.rms * 0.04;
-            self.quiet += n;
-            if !self.heard {
-                self.voiced = 0;
-            }
-        }
-        if (self.heard && self.quiet > 12_720) || self.total > 24 * RATE as usize {
-            signal.commit = self.flush();
-        } else if !self.heard && self.quiet > 8 * RATE as usize {
-            signal.clear = true;
-            self.total = 0;
-            self.quiet = 0;
-        }
-        signal
-    }
-    pub fn flush(&mut self) -> bool {
-        if self.total < 2400 {
-            return false;
-        }
-        self.total = 0;
-        self.quiet = 0;
-        self.voiced = 0;
-        self.heard = false;
-        true
-    }
-}
+mod activity;
+pub use activity::{Activity, Gate};
+
 #[derive(Default)]
 pub struct Transcript {
     items: VecDeque<Fragment>,
