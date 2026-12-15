@@ -174,11 +174,15 @@ impl Desktop {
                 .frame(false)
                 .password(true)
                 .font(FontId::proportional(14.))
-                .hint_text(if active {
-                    "已保存，输入新密钥可替换"
-                } else {
-                    "粘贴你的 API Key"
-                })
+                .vertical_align(Align::Center)
+                .hint_text(
+                    RichText::new(if active {
+                        "已保存，输入新密钥可替换"
+                    } else {
+                        "粘贴你的 API Key"
+                    })
+                    .color(MUTED),
+                )
                 .char_limit(2048),
         );
         let has_key = !self.key.trim().is_empty();
@@ -351,7 +355,8 @@ impl Desktop {
             field.shrink2(vec2(11., 8.)),
             TextEdit::singleline(&mut next.preference)
                 .frame(false)
-                .hint_text("自定义指令，例如“请用简短中文回答”")
+                .vertical_align(Align::Center)
+                .hint_text(RichText::new("自定义指令，例如“请用简短中文回答”").color(MUTED))
                 .char_limit(800),
         );
         paragraph(

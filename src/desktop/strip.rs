@@ -357,7 +357,7 @@ impl Desktop {
                 .hover_pos()
                 .is_some_and(|q| r.expand2(vec2(43., 13.)).contains(q))
         });
-        if (hovered || !self.app.configured || self.inline && !self.app.morph.minimized)
+        if (hovered || (!self.app.configured || self.inline) && !self.app.morph.minimized)
             && !a.moving
         {
             let cfg = pos2(r.right() + 21., c.y);

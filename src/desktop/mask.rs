@@ -120,12 +120,11 @@ impl Desktop {
                     for x in [r.left() - 21., r.right() + 21.] {
                         if !a.minimized
                             || (x > c.x
-                                && (!self.app.configured
-                                    || ctx.input(|i| {
-                                        i.pointer
-                                            .hover_pos()
-                                            .is_some_and(|q| r.expand2(vec2(43., 13.)).contains(q))
-                                    })))
+                                && ctx.input(|i| {
+                                    i.pointer
+                                        .hover_pos()
+                                        .is_some_and(|q| r.expand2(vec2(43., 13.)).contains(q))
+                                }))
                         {
                             rounded(
                                 &mut rows,
@@ -179,9 +178,9 @@ impl Mask {
         if self.applied == rows {
             return Ok(());
         }
-        // SAFETY: The window belongs to this App and is live during update.
-        // GDI regions are created and released locally except for the final
-        // region, whose ownership transfers to USER32 on success.
+        // The app owns this window for the entire update. All failure paths
+        // release temporary GDI handles before returning.
+        // SAFETY: USER32 owns the final region only after SetWindowRgn succeeds.
         unsafe {
             let union = if rows.is_empty() {
                 null_mut()

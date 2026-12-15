@@ -14,7 +14,7 @@ use tokio::{
     time::timeout,
 };
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, client_async_tls_with_config,
+    Connector, MaybeTlsStream, WebSocketStream, client_async_tls_with_config,
     tungstenite::{
         Error as SocketError,
         client::IntoClientRequest,
@@ -70,6 +70,35 @@ async fn transport() -> Result<TcpStream> {
     );
     Ok(stream)
 }
+// Share one native trust store and session cache across both Realtime
+// sockets. Load roots off the socket loop, in parallel with TCP setup.
+async fn tls_config() -> Result<Arc<rustls::ClientConfig>> {
+    static CONFIG: tokio::sync::OnceCell<Arc<rustls::ClientConfig>> =
+        tokio::sync::OnceCell::const_new();
+    let config = CONFIG
+        .get_or_try_init(|| async {
+            tokio::task::spawn_blocking(|| -> Result<_> {
+                let mut roots = rustls::RootCertStore::empty();
+                let (added, _) =
+                    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+                ensure!(added > 0, "没有可用的系统根证书。");
+                Ok(Arc::new(
+                    rustls::ClientConfig::builder_with_provider(Arc::new(
+                        rustls::crypto::aws_lc_rs::default_provider(),
+                    ))
+                    .with_safe_default_protocol_versions()
+                    .context("无法初始化安全连接。")?
+                    .with_root_certificates(roots)
+                    .with_no_client_auth(),
+                ))
+            })
+            .await
+            .context("无法载入系统根证书。")?
+        })
+        .await?;
+    Ok(Arc::clone(config))
+}
+
 async fn connect(key: &str, channel: &str) -> Result<Socket> {
     let mut request = url(channel)?
         .into_client_request()
@@ -78,15 +107,22 @@ async fn connect(key: &str, channel: &str) -> Result<Socket> {
     let mut value = HeaderValue::from_str(&token).context("API Key 格式无效。")?;
     value.set_sensitive(true);
     request.headers_mut().insert("authorization", value);
-    let stream = transport()
-        .await
-        .context("无法连接 OpenAI，请检查网络或代理。")?;
+    let (stream, tls) = tokio::try_join!(
+        async {
+            transport()
+                .await
+                .context("无法连接 OpenAI，请检查网络或代理。")
+        },
+        tls_config()
+    )?;
     stream.set_nodelay(true)?;
     let config = WebSocketConfig::default()
         .max_message_size(Some(8 * 1024 * 1024))
         .max_frame_size(Some(8 * 1024 * 1024));
     // A single TLS handshake on a fixed host. Never follow an HTTP redirect.
-    match client_async_tls_with_config(request, stream, Some(config), None).await {
+    match client_async_tls_with_config(request, stream, Some(config), Some(Connector::Rustls(tls)))
+        .await
+    {
         Ok((ws, _)) => Ok(ws),
         Err(SocketError::Http(r)) if r.status() == 401 => bail!("API Key 验证失败。"),
         Err(SocketError::Http(r)) => bail!("实时服务拒绝连接，HTTP {}。", r.status().as_u16()),

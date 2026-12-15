@@ -105,11 +105,40 @@ pub fn restore_focus(w: &Window) {
         }
     }
 }
-pub fn overlay_available() -> bool {
-    use windows_sys::Win32::Graphics::Dwm::DwmIsCompositionEnabled;
+/// Some display drivers report a running compositor but reject the actual
+/// blur region required by a transparent OpenGL window. Test the same setup
+/// as winit on our window before creating any desktop-sized guide surface.
+pub fn overlay_available(id: isize) -> bool {
+    use windows_sys::Win32::Graphics::{
+        Dwm::{
+            DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow,
+            DwmIsCompositionEnabled,
+        },
+        Gdi::{CreateRectRgn, DeleteObject},
+    };
+    if pid(id as HWND) as u32 != std::process::id() {
+        return false;
+    }
     let mut enabled = 0;
-    // SAFETY: Read-only DWM query with a writable BOOL out parameter.
-    unsafe { DwmIsCompositionEnabled(&mut enabled) >= 0 && enabled != 0 }
+    // SAFETY: id belongs to this process. The borrowed HRGN stays live until DWM returns.
+    unsafe {
+        if DwmIsCompositionEnabled(&mut enabled) < 0 || enabled == 0 {
+            return false;
+        }
+        let region = CreateRectRgn(0, 0, -1, -1);
+        if region.is_null() {
+            return false;
+        }
+        let probe = DWM_BLURBEHIND {
+            dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
+            fEnable: 1,
+            hRgnBlur: region,
+            fTransitionOnMaximized: 0,
+        };
+        let status = DwmEnableBlurBehindWindow(id as HWND, &probe);
+        DeleteObject(region);
+        status >= 0
+    }
 }
 pub fn exclude_capture(id: isize) {
     if pid(id as HWND) as u32 == std::process::id() {

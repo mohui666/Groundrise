@@ -18,10 +18,6 @@ use groundrise::{
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-fn inline_guides() -> bool {
-    !platform::overlay_available()
-}
-
 pub fn run(command: &str) -> Result<()> {
     let return_to = platform::front_window();
     let practice = matches!(command, "practice" | "--practice" | "--preview-guide");
@@ -62,15 +58,20 @@ pub fn run(command: &str) -> Result<()> {
         "Groundrise",
         options,
         Box::new(move |cc| {
+            #[cfg(target_os = "linux")]
+            let inline = !platform::overlay_available();
             #[cfg(windows)]
-            {
+            let inline = {
                 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 if let Ok(handle) = cc.window_handle()
                     && let RawWindowHandle::Win32(win) = handle.as_raw()
                 {
                     platform::exclude_capture(win.hwnd.get());
+                    !platform::overlay_available(win.hwnd.get())
+                } else {
+                    true
                 }
-            }
+            };
             paint::fonts(&cc.egui_ctx);
             cc.egui_ctx.set_visuals(Visuals::dark());
             let mut app = App::default();
@@ -101,7 +102,7 @@ pub fn run(command: &str) -> Result<()> {
                 dragging: false,
                 screen: bounds,
                 last_display: Instant::now(),
-                inline: inline_guides(),
+                inline,
                 mask: mask::Mask::for_window(cc),
                 last_front: None,
                 shortcut: Shortcut::default(),
@@ -180,7 +181,10 @@ impl Desktop {
     }
     fn fit(&mut self, ctx: &Context) {
         if self.last_display.elapsed() >= Duration::from_secs(1) {
-            self.inline = inline_guides();
+            #[cfg(target_os = "linux")]
+            {
+                self.inline = !platform::overlay_available();
+            }
             self.screen = platform::display();
             self.last_display = Instant::now();
         }
